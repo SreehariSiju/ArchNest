@@ -221,29 +221,41 @@ export function autoHoles(M, { r, count = 2, wall = null, base = 0, existing = [
 // Triangles of hole markers for the 3D view (model coordinates). lenOf(h) = how deep it goes in.
 export function holeGeometry(holes, lenOf, out = 1.5) {
   const v = [];
+  // add a triangle facing out of the tunnel (ref = a direction pointing outwards there)
+  const tri = (p, q, r, ref) => {
+    const ax = q[0] - p[0], ay = q[1] - p[1], az = q[2] - p[2], bx = r[0] - p[0], by = r[1] - p[1], bz = r[2] - p[2];
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    if (nx * ref[0] + ny * ref[1] + nz * ref[2] >= 0) v.push(...p, ...q, ...r); else v.push(...p, ...r, ...q);
+  };
   for (const h of holes) {
     const ux = -h.ny, uy = h.nx, seg = h.half ? 12 : 24, a1 = h.half ? Math.PI : Math.PI * 2;
-    const L = lenOf(h);
+    const L = lenOf(h), zc = h.z + (h.lift || 0);
     const ring = (s) => {
       const bx = h.x + h.nx * s, by = h.y + h.ny * s, pts = [];
-      const zc = h.z + (h.lift || 0);
       if (h.half && h.lift) pts.push([bx + ux * h.r, by + uy * h.r, h.z]);
       for (let i = 0; i <= seg; i++) {
         const a = (a1 * i) / seg, c = Math.cos(a) * h.r, z = Math.sin(a) * h.r;
         pts.push([bx + ux * c, by + uy * c, zc + z]);
       }
       if (h.half && h.lift) pts.push([bx - ux * h.r, by - uy * h.r, h.z]);
-      return { pts, c: [bx, by, h.z] }; // fan centre on the flat bottom (also fine for full circles: convex)
+      return { pts, c: [bx, by, h.z] }; // fan centre on the flat bottom (the circle centre for a round hole)
     };
     const A = ring(out), Bv = ring(-L);
     const n = A.pts.length - 1;
     for (let i = 0; i < n; i++) {
-      v.push(...A.pts[i], ...Bv.pts[i], ...Bv.pts[i + 1], ...A.pts[i], ...Bv.pts[i + 1], ...A.pts[i + 1]);
-      v.push(...A.c, ...A.pts[i + 1], ...A.pts[i], ...Bv.c, ...Bv.pts[i], ...Bv.pts[i + 1]);
+      // side: outwards = away from the tunnel's axis
+      const m = A.pts[i], k = A.pts[i + 1];
+      const ox = (m[0] + k[0]) / 2 - A.c[0], oy = (m[1] + k[1]) / 2 - A.c[1], oz = (m[2] + k[2]) / 2 - zc;
+      const along = ox * h.nx + oy * h.ny, ref = [ox - h.nx * along, oy - h.ny * along, oz];
+      tri(A.pts[i], Bv.pts[i], Bv.pts[i + 1], ref);
+      tri(A.pts[i], Bv.pts[i + 1], A.pts[i + 1], ref);
+      tri(A.c, A.pts[i + 1], A.pts[i], [h.nx, h.ny, 0]);
+      tri(Bv.c, Bv.pts[i], Bv.pts[i + 1], [-h.nx, -h.ny, 0]);
     }
     if (h.half) { // flat bottom
       const [p0, p1, q0, q1] = [A.pts[0], A.pts[n], Bv.pts[0], Bv.pts[n]];
-      v.push(...p0, ...q1, ...q0, ...p0, ...p1, ...q1);
+      tri(p0, q1, q0, [0, 0, -1]);
+      tri(p0, p1, q1, [0, 0, -1]);
     }
   }
   return new Float32Array(v);

@@ -20,10 +20,30 @@
   <img src="docs/img/arrange.png" alt="Twelve dental arches auto-arranged on a Phrozen Sonic Mighty Revo build plate">
 </p>
 
+## At a glance
+
+ArchNest takes your dental STL files and turns them into a ready-to-print plate in a few clicks.
+
+| | |
+| --- | --- |
+| **Arrange** | Nests arches into each other's curves to fit more per plate. |
+| **Repair** | Fixes broken models as they load, and offers to cut a base that isn't flat. |
+| **Support** | Dental support presets, tree supports and rafts, auto or by hand. |
+| **Hollow** | Hollows models to save resin, and adds vent holes at the base, away from the teeth. |
+| **Slice** | Writes the `.ctb` print file itself, in seconds, on your graphics card. Prints come out the right way round. |
+| **Check** | Models that touch, hang over the edge or sit on a damaged LCD spot turn red. Floating parts are found after slicing. |
+| **Send** | Uploads to the printer over WiFi (25 MB in about 25 s) and can start the print. |
+| **Calibrate** | Exposure test print to dial in a new resin. |
+| **Work your way** | Several plates in tabs, undo/redo, copy/paste, light and dark mode. |
+
+New in this version: see [What's new](#whats-new) or the full [CHANGELOG](CHANGELOG.md).
+
 ---
 
 ## Contents
 
+- [At a glance](#at-a-glance)
+- [What's new](#whats-new)
 - [Why ArchNest](#why-archnest)
 - [Download and install](#download-and-install)
 - [Quick start](#quick-start)
@@ -31,6 +51,7 @@
   - [Printer and job settings](#printer-and-job-settings)
   - [Models](#models)
   - [Tool strip](#tool-strip)
+  - [Repair and flat bases on import](#repair-and-flat-bases-on-import)
   - [Moving models by hand](#moving-models-by-hand)
   - [Collision checks](#collision-checks)
   - [Slicing and the layer view](#slicing-and-the-layer-view)
@@ -45,6 +66,30 @@
 
 ---
 
+## What's new
+
+**1.0.9**
+- Vent holes now look like real holes in the 3D view: you look into a dark opening in the model, instead of a coloured marker.
+
+**1.0.7 – 1.0.8**
+- **Vent holes for hollow models.** New *Holes* tool: auto place, click to add, click to remove.
+- Auto-placed holes are small half-round arches on the very bottom edge, as far apart as possible (on an arch, the two back ends) and away from the teeth.
+- **Every hollow model gets a prompt** to add holes: when you hollow in ArchNest, and when you import a model that is already hollow.
+- **Hollow models import correctly.** They are detected automatically, keep their inside (repair no longer fills it in) and keep their orientation.
+
+**1.0.6**
+- **Prints come out the right way round.** Earlier versions printed every plate mirrored. If you printed with 1.0.0 – 1.0.5, check those parts, and re-mark any LCD dead zones you found from those prints.
+- All pop-ups (confirm, warnings, "Start printing now?") are now part of the app, in its own light or dark theme, instead of Windows boxes.
+
+**1.0.1 – 1.0.3**
+- Repair on import and the flat-base check with a suggested cut height.
+- Undo / redo (Ctrl+Z / Ctrl+Y) and copy / cut / paste of models (Ctrl+C / X / V).
+- Much faster sending to the printer, with upload speed, time left and a live printer status card.
+- LCD dead zone tools: spot, brush, box and eraser, saved per printer.
+- Summary refresh button; changing the resin updates print time straight away.
+
+Full history in the [CHANGELOG](CHANGELOG.md).
+
 ## Why ArchNest
 
 General-purpose slicers treat every model the same. A dental lab prints the same kind of part all day: upper and lower arches, aligner models, and study models. Getting more of them onto each plate saves real time and resin.
@@ -53,6 +98,7 @@ ArchNest does that one job well:
 
 - **Fits more arches per plate.** The auto-arranger rotates and nests arches into each other's curves instead of placing boxes side by side.
 - **Comes with dental support presets.** Light, heavy, hollow-shell and aligner presets, with tree supports and mini rafts.
+- **Hollows safely.** Hollow models get vent holes at the base, placed away from the teeth.
 - **Slices itself.** It writes the `.ctb` print file directly, so you don't need a second program.
 - **Shows problems before you print.** Models that touch, hang over the edge or sit on a damaged LCD spot turn red. Raft bases that sit on the plate turn green.
 
@@ -163,7 +209,8 @@ Vent holes for hollow models, so resin drains out and the hollow inside doesn't 
 - **Auto place:** small half-round holes on the very bottom edge of each model, as far apart as possible (on an arch, the two back ends) and well away from the teeth. Corners and wall ends are skipped. Works on the selected models, or all of them.
 - **Click to add:** click the side of a model to add a hole there; click a hole to remove it. With *half-round hole at the base* on, the hole goes on the base straight below the click. Turn it off for a round hole at the height you click.
 - **Hole size** and **holes per model** for auto place. **Remove** deletes the holes (Ctrl+Z brings them back).
-- Holes show in cyan on the model. They are cut only into hollow models: Hollow on, or a model that was imported hollow.
+- Holes show as real openings in the model in the 3D view, and in the layer preview after slicing. They are cut only into hollow models: Hollow on, or a model that was imported hollow.
+- Holes are part of the sliced file only. *Export plate STL* saves the models without them.
 - An imported hollow model is found automatically. It keeps its own orientation (no lay flat, no flat-base check), and its inner cavity is not "repaired" away.
 
 #### Arrange
@@ -193,6 +240,7 @@ Got a damaged spot on your LCD? Click **Mark dead zones** and pick a tool:
 ### Repair and flat bases on import
 
 - Every model is repaired as it loads: broken and duplicate triangles are removed, faces pointing the wrong way are turned, holes are filled and inside-out parts are fixed. The status line says what was repaired.
+- A model that is hollow on purpose keeps its hollow inside, and ArchNest offers to add vent holes (see [Holes](#holes)).
 - If a model's base doesn't rest flat on the plate, ArchNest shows how much of it touches and suggests the cut height that makes it flat. You can change the height, then **Cut** or **Leave as is**.
 
 ### Moving models by hand
@@ -257,9 +305,12 @@ Click the ☀ / ☾ button at the top of the left panel. ArchNest remembers your
 | Lay flat | L |
 | Duplicate | Ctrl+D |
 | Delete | Del |
+| Undo / redo | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) |
+| Copy / cut / paste models | Ctrl+C / Ctrl+X / Ctrl+V |
 | Orbit / pan / zoom | Left-drag empty space / right-drag / mouse wheel |
 | Step through layers | ↑ / ↓ (after slicing) |
-| Cancel / clear selection | Esc |
+| Cancel / clear selection, end hole or support placing | Esc |
+| In a pop-up: OK / cancel | Enter / Esc |
 
 ## Supported printers and files
 
@@ -286,10 +337,13 @@ Print time depends on the **height of the tallest model**, not on how many model
 Yes. The release builds are free to download and use, including for commercial lab work. See the [License](#license).
 
 **Does it replace ChiTuBox?**
-For dental plates, yes: it arranges, supports, hollows, slices and sends the file. You can still export the plate as STL and slice it in ChiTuBox if you'd rather.
+For dental plates, yes: it arranges, repairs, supports, hollows (with vent holes), slices and sends the file. You can still export the plate as STL and slice it in ChiTuBox if you'd rather.
 
 **Is my data uploaded anywhere?**
 No. Everything runs on your computer. The only network traffic is to printers on your own local network when you use *Send to printer*.
+
+**My older prints came out mirrored.**
+Versions before 1.0.6 mirrored every plate. Update to the latest version; prints now match the plate on screen.
 
 **My printer isn't listed.**
 Choose *Custom printer* and enter its resolution and build size. Or import a file sliced for that printer, and ArchNest adds it to the list.

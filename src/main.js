@@ -378,19 +378,28 @@ function rebuildSupports(m) {
   markSupported(m);
   place(m);
 }
-// vent holes: cyan markers in the 3D view (the slicer cuts the real holes)
-const holeMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+// vent holes in the 3D view: the model shows a real-looking hole. The tunnel's outer end (just
+// outside the wall) marks the screen area of the hole in the stencil; there the tunnel's inside walls
+// are drawn over the model, so you look into a dark hole. (The slicer cuts the real holes.)
+const holeMaskMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: true, side: THREE.FrontSide,
+  stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+const holeInMat = new THREE.MeshStandardMaterial({ color: 0x1d3540, emissive: 0x06151b, roughness: 1, side: THREE.BackSide, depthTest: false, depthWrite: false,
+  stencilWrite: true, stencilRef: 1, stencilFunc: THREE.EqualStencilFunc, stencilZPass: THREE.KeepStencilOp });
 const holeLen = (m, h) => (m.hollowIn ? h.len ?? 4 : S.hollowWall + 1.5);
 function rebuildHoles(m) {
-  if (m.holeMesh) { m.mesh.remove(m.holeMesh); m.holeMesh.geometry.dispose(); m.holeMesh = null; }
+  if (m.holeMesh) { m.mesh.remove(m.holeMesh); m.holeMesh.userData.geo.dispose(); m.holeMesh = null; }
   if (!m.holes || !m.holes.length) return;
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(holeGeometry(m.holes, (h) => holeLen(m, h)), 3));
-  g.computeBoundingSphere();
-  m.holeMesh = new THREE.Mesh(g, holeMat);
-  m.holeMesh.raycast = () => {}; // clicks go to the model
-  m.holeMesh.userData.hole = true;
-  m.mesh.add(m.holeMesh);
+  g.setAttribute('position', new THREE.BufferAttribute(holeGeometry(m.holes, (h) => holeLen(m, h), 0.2), 3));
+  g.computeVertexNormals(); g.computeBoundingSphere();
+  const grp = new THREE.Group();
+  const mask = new THREE.Mesh(g, holeMaskMat), inner = new THREE.Mesh(g, holeInMat);
+  mask.renderOrder = 1e6 + m.id * 2; inner.renderOrder = 1e6 + m.id * 2 + 1; // after the models and cut faces
+  inner.onAfterRender = (r) => r.clearStencil();
+  for (const o of [mask, inner]) { o.raycast = () => {}; grp.add(o); } // clicks go to the model
+  grp.userData = { hole: true, geo: g };
+  m.holeMesh = grp;
+  m.mesh.add(grp);
 }
 function makeModelMesh(m, pos) {
   const mesh = new THREE.Mesh(makeGeo(pos), modelMaterial(m));
@@ -435,7 +444,7 @@ async function addModel(name, pos, at) {
 function removeModels(list) {
   for (const m of list) {
     modelGroup.remove(m.mesh);
-    m.mesh.geometry.dispose(); m.mesh.material.dispose(); if (m.supMesh) m.supMesh.geometry.dispose(); if (m.holeMesh) m.holeMesh.geometry.dispose();
+    m.mesh.geometry.dispose(); m.mesh.material.dispose(); if (m.supMesh) m.supMesh.geometry.dispose(); if (m.holeMesh) m.holeMesh.userData.geo.dispose();
     fire({ type: 'remove', id: m.id });
     store.delGeom(m.uid);
     selected.delete(m);

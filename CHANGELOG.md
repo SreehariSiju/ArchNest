@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
+
+## 1.0.9
+- Vent holes now look like real holes in the 3D view: you look into a dark opening in the model, instead of a coloured marker.
+- README: new "At a glance" overview, "What's new" and this changelog.
+
+## 1.0.8
+- Holes panel: the input boxes line up.
+
+## 1.0.7
+- **Vent holes for hollow models.** New *Holes* tool in the tool strip:
+  - *Auto place*: small half-round holes on the very bottom edge of each model, as far apart as possible (on an arch, the two back ends) and at least 4 mm below the top of the model there, so they stay clear of the teeth. Corners and wall ends are skipped.
+  - *Click to add*: click the side of a model to add a hole; click a hole to remove it. Half-round at the base, or a round hole at the height you click.
+  - Hole size and holes per model can be set. Undo works.
+- **Every hollow model gets a prompt** to add vent holes: when you click *Apply hollow*, and when you import a model that is already hollow.
+- **Hollow models import correctly:**
+  - ArchNest detects models that are already hollow (closed inside, or open base).
+  - The repair step no longer turns a hollow model's inner wall round, which used to fill it in.
+  - Hollow models keep the orientation they were saved in, and skip the flat-base check.
+- The slicer cuts the holes. With a closed hollow base, the floor is opened where a hole goes in, so the hole reaches the hollow inside.
+
+## 1.0.6
+- **Prints come out the right way round.** The layer images are now mirrored the way the printer expects. Versions 1.0.0 – 1.0.5 printed every plate mirrored (confirmed with a test print). Re-check LCD dead zones that were marked from those prints.
+- All pop-ups are now part of the app, in its light or dark theme: confirmations (Remove all, Close tab, Delete resin, Start printing…), warnings and messages. Enter = OK, Esc = cancel. Actions that delete something have a red button.
+- Orientation test file `test-stl/orientation_test_F.stl` (a plate with a raised F) to check print orientation.
+
+## 1.0.3
+- Models are repaired as they load: broken and duplicate triangles removed, wrong-way faces turned, holes filled, inside-out parts fixed.
+- A base that doesn't rest flat on the plate gets a suggested cut height, and is cut only if you confirm.
+- Ctrl+Z / Ctrl+Y undo and redo plate changes.
+- Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste models.
+
+## 1.0.1
+- Much faster sending to the printer: 25 MB uploads in about 25 s instead of minutes.
+- Send dialog shows upload speed and time left; printing starts reliably after upload.
+- Live printer status card: progress, layer, time left and finish time.
+- LCD dead zone tools: spot, brush, box and eraser, with undo. Dead zones are saved per printer.
+- Summary refresh button; changing the resin marks the slice out of date.
+- Import ChiTuBox `.cfgx` profiles.
+
+## 1.0.0
+- First release: auto-arrange, supports, hollowing, cut, exposure calibration, dead zones, GPU slicing to `.ctb`, sending to the printer, build tabs, light and dark mode.

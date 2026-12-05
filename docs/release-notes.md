@@ -1,0 +1,29 @@
+## ArchNest at a glance
+
+A resin slicer built for dental labs: **arrange** arches tightly, **repair** models on import, add **supports**, **hollow** with vent holes, **slice** straight to `.ctb`, and **send** to the printer over WiFi.
+
+## New since 1.0.3
+
+**Vent holes for hollow models (1.0.7 – 1.0.9)**
+- New *Holes* tool: auto place, click to add, click to remove.
+- Auto-placed holes are small half-round arches on the very bottom edge, as far apart as possible and clear of the teeth.
+- Every hollow model gets a prompt to add holes, whether you hollowed it in ArchNest or imported it hollow.
+- Imported hollow models are detected and keep their hollow inside and their orientation.
+- Holes look like real openings in the 3D view and are cut in the sliced file.
+
+**Prints come out the right way round (1.0.6)**
+- Versions 1.0.0 – 1.0.5 printed every plate mirrored. This is fixed and confirmed with a test print. Re-check LCD dead zones marked from older prints.
+
+**In-app pop-ups (1.0.6)**
+- Confirmations, warnings and messages now match the app's light or dark theme instead of Windows boxes.
+
+Full list of changes: [CHANGELOG.md](https://github.com/SreehariSiju/ArchNest/blob/main/CHANGELOG.md)
+
+## Download
+
+| System | File |
+| --- | --- |
+| Windows 10 / 11 | `ArchNest-Setup-x.y.z.exe` (installer) or `ArchNest-Portable-x.y.z.exe` |
+| Linux x64 | `ArchNest-x.y.z-linux-x86_64.AppImage` or `.tar.gz` |
+
+Windows may show "Windows protected your PC" because the installer isn't code-signed yet: click **More info**, then **Run anyway**.
