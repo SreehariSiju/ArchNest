@@ -78,7 +78,7 @@ Get the latest version from the **[Releases page](https://github.com/SreehariSij
 1. Pick your **printer** and **resin profile** on the left.
 2. Drag your STL files onto the plate. You can also drop a `.zip`, or drag files straight out of WinRAR or 7-Zip.
 3. Click **Arrange** in the tool strip. The arches are nested onto the plate.
-4. Optional: add **Supports**, **Cut** the bases flat, or **Hollow** the models.
+4. Optional: add **Supports**, **Cut** the bases flat, or **Hollow** the models and add vent **Holes**.
 5. Click **Slice**. Check the layers with the slider on the right.
 6. Click **Save .ctb**, or **Send to printer…** to upload over the network.
 
@@ -156,6 +156,15 @@ Saves resin on solid models.
 - **Apply hollow** sets the mode for the current build. The models are hollowed when you click Slice.
 
 <p align="center"><img src="docs/img/hollow.png" width="85%" alt="Hollow panel"></p>
+
+#### Holes
+Vent holes for hollow models, so resin drains out and the hollow inside doesn't suck onto the plate.
+- **Every hollow model gets a prompt.** When you click Apply hollow, or import a model that is already hollow, ArchNest asks whether to add vent holes. Say yes and it places them for you.
+- **Auto place:** small half-round holes on the very bottom edge of each model, as far apart as possible (on an arch, the two back ends) and well away from the teeth. Corners and wall ends are skipped. Works on the selected models, or all of them.
+- **Click to add:** click the side of a model to add a hole there; click a hole to remove it. With *half-round hole at the base* on, the hole goes on the base straight below the click. Turn it off for a round hole at the height you click.
+- **Hole size** and **holes per model** for auto place. **Remove** deletes the holes (Ctrl+Z brings them back).
+- Holes show in cyan on the model. They are cut only into hollow models: Hollow on, or a model that was imported hollow.
+- An imported hollow model is found automatically. It keeps its own orientation (no lay flat, no flat-base check), and its inner cavity is not "repaired" away.
 
 #### Arrange
 - **Gap** between models and **Edge** margin around the plate, in mm.

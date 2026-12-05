@@ -214,7 +214,7 @@ async function slice() {
   $('btnSaveCtb').disabled = $('btnSend').disabled = true;
   const t0 = performance.now();
   try {
-    const res = await sliceModels(ctx.renderer, meshes, { resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d, layerHeight: r.layerHeight, hollow: ctx.hollow ? ctx.hollow() : null },
+    const res = await sliceModels(ctx.renderer, meshes, { resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d, layerHeight: r.layerHeight, hollow: ctx.hollow ? ctx.hollow() : null, holes: ctx.holes ? ctx.holes() : [] },
       (i, n) => { $('sliceInfo').textContent = `Slicing layer ${i} / ${n}…`; }, () => cancel);
     const B = r.bottomCount, T = r.transitionCount;
     const bottom = { liftH1: r.bLiftH1, liftS1: r.bLiftS1, liftH2: r.bLiftH2, liftS2: r.bLiftS2, retS1: r.bRetS1, retH2: r.bRetH2, retS2: r.bRetS2 };
@@ -247,7 +247,7 @@ async function slice() {
     last = { blob, name, resX: m.resX, resY: m.resY, resin: structuredClone(r),
       preview: { rles: res.layers.map((L) => L.rle), win: res.win, layerHeight: r.layerHeight, resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d },
       stats: { printTime, volumeMl: res.volumeMl, grams, layers: layers.length, heightMm: layers.length * r.layerHeight, models: nModels } };
-    $('sliceInfo').innerHTML = `✅ Sliced in ${((performance.now() - t0) / 1000).toFixed(0)} s (${h} h ${mi} min print)${res.holes ? `, ${res.holes} drain hole(s)` : ''}. <span class="dim">${m.name} · ${r.name}</span>`;
+    $('sliceInfo').innerHTML = `✅ Sliced in ${((performance.now() - t0) / 1000).toFixed(0)} s (${h} h ${mi} min print)${res.holes ? `, ${res.holes} drain hole(s)` : ''}${res.vents ? `, ${res.vents} vent hole(s)` : ''}. <span class="dim">${m.name} · ${r.name}</span>`;
     $('btnSaveCtb').disabled = false; $('btnSend').disabled = false;
     // resin picked or edited while slicing: this file has the old settings
     if (JSON.stringify(currentResin()) !== JSON.stringify(r)) invalidate();

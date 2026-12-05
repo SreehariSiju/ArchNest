@@ -11,6 +11,7 @@ import { buildExpoPreview, disposeGroup } from './expoPreview.js';
 import { SUPPORT_DEFAULTS, autoSupportPoints, supportGeometry, liftFor, tipBase } from './supports.js';
 import { smartSupportPoints } from './smartSupports.js';
 import { deadDist, deadLabel } from './deadzones.js';
+import { columnMap, hollowInfo, autoHoles, probeHole, fitBaseHole, edgeAlong, holeGeometry } from './holes.js';
 
 // ---------------- settings ----------------
 const PRINTERS = {
@@ -22,7 +23,7 @@ const userPrinters = JSON.parse(localStorage.getItem('ta.userPrinters') || '{}')
 Object.assign(PRINTERS, userPrinters);
 PRINTERS.custom = { name: 'Custom printer', w: 200, d: 120, h: 200, resX: 15120, resY: 6230 };
 const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3, deadTool: 'spot', deadBrush: 2, deadErase: 3,
-  cutH: 1, hollowWall: 2, hollowMode: 'off', holeD: 3,
+  cutH: 1, hollowWall: 2, hollowMode: 'off', holeD: 3, ventD: 3, ventN: 2, ventBase: true,
   supTip: 0.4, supTipLen: 1.2, supSpacing: 2.5, supAngle: 45, supInternal: true,
   supPillar: 1.0, supFoot: 2.0, supLift: 5, supBrace: true, supBraceD: 0.8, supBraceH: 3,
   raftType: 'mini', raftT: 1.0, raftGap: 3, raftR: 3, supStruct: 'classic', treeDist: 4, tiltDeg: 20 };
@@ -377,6 +378,20 @@ function rebuildSupports(m) {
   markSupported(m);
   place(m);
 }
+// vent holes: cyan markers in the 3D view (the slicer cuts the real holes)
+const holeMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+const holeLen = (m, h) => (m.hollowIn ? h.len ?? 4 : S.hollowWall + 1.5);
+function rebuildHoles(m) {
+  if (m.holeMesh) { m.mesh.remove(m.holeMesh); m.holeMesh.geometry.dispose(); m.holeMesh = null; }
+  if (!m.holes || !m.holes.length) return;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(holeGeometry(m.holes, (h) => holeLen(m, h)), 3));
+  g.computeBoundingSphere();
+  m.holeMesh = new THREE.Mesh(g, holeMat);
+  m.holeMesh.raycast = () => {}; // clicks go to the model
+  m.holeMesh.userData.hole = true;
+  m.mesh.add(m.holeMesh);
+}
 function makeModelMesh(m, pos) {
   const mesh = new THREE.Mesh(makeGeo(pos), modelMaterial(m));
   mesh.userData.id = m.id;
@@ -397,10 +412,12 @@ function meshStats(pos) {
 // make a model object (not yet on the plate); footprint is computed in the worker
 function createModel(name, pos, at, uid) {
   const id = nextId++;
-  const m = { id, uid: uid || crypto.randomUUID(), name, pos, ready: false, bad: false, cut: at?.cut || 0, lift: at?.lift || 0, sup: at?.sup || null, supScale: at?.supScale || 1, ...meshStats(pos) };
+  const m = { id, uid: uid || crypto.randomUUID(), name, pos, ready: false, bad: false, cut: at?.cut || 0, lift: at?.lift || 0, sup: at?.sup || null, supScale: at?.supScale || 1,
+    holes: at?.holes ? at.holes.map((h) => ({ ...h })) : null, hollowIn: !!at?.hollowIn, ...meshStats(pos) };
   const mesh = makeModelMesh(m, pos);
   if (at) { mesh.position.set(at.x, at.y, 0); mesh.rotation.z = at.angle || 0; }
   rebuildSupports(m);
+  rebuildHoles(m);
   const copy = pos.slice();
   m.whenReady = request({ type: 'footprint', id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; if (models.includes(m)) renderList(); });
   return m;
@@ -418,7 +435,7 @@ async function addModel(name, pos, at) {
 function removeModels(list) {
   for (const m of list) {
     modelGroup.remove(m.mesh);
-    m.mesh.geometry.dispose(); m.mesh.material.dispose(); if (m.supMesh) m.supMesh.geometry.dispose();
+    m.mesh.geometry.dispose(); m.mesh.material.dispose(); if (m.supMesh) m.supMesh.geometry.dispose(); if (m.holeMesh) m.holeMesh.geometry.dispose();
     fire({ type: 'remove', id: m.id });
     store.delGeom(m.uid);
     selected.delete(m);
@@ -435,7 +452,8 @@ async function reshape(m, fn) { // change the mesh itself (flip / lay flat)
   m.mesh.geometry.dispose();
   m.mesh.geometry = makeGeo(m.pos);
   Object.assign(m, meshStats(m.pos));
-  m.cut = 0; m.sup = null; rebuildSupports(m); // orientation changed: old cut / supports no longer fit
+  m.cut = 0; m.sup = null; rebuildSupports(m); // orientation changed: old cut / supports / holes no longer fit
+  m.holes = null; rebuildHoles(m);
   store.putGeom(m.uid, m.name, m.pos);
   m.ready = false; renderList();
   const copy = m.pos.slice();
@@ -449,11 +467,13 @@ async function duplicate(list) {
   for (const m of list) {
     const pos = m.pos.slice();
     const id = nextId++;
-    const n = { id, uid: crypto.randomUUID(), name: m.name, pos, ready: false, bad: false, vol: m.vol, h: m.h, cut: m.cut, lift: m.lift, sup: m.sup ? m.sup.map((p) => ({ ...p })) : null, supScale: m.supScale };
+    const n = { id, uid: crypto.randomUUID(), name: m.name, pos, ready: false, bad: false, vol: m.vol, h: m.h, cut: m.cut, lift: m.lift, sup: m.sup ? m.sup.map((p) => ({ ...p })) : null, supScale: m.supScale,
+      holes: m.holes ? m.holes.map((h) => ({ ...h })) : null, hollowIn: m.hollowIn };
     const mesh = makeModelMesh(n, pos);
     mesh.position.copy(m.mesh.position).add(new THREE.Vector3(8, -8, 0));
     mesh.rotation.z = m.mesh.rotation.z;
     rebuildSupports(n);
+    rebuildHoles(n);
     models.push(n); modelGroup.add(mesh);
     store.putGeom(n.uid, n.name, n.pos);
     await request({ type: 'clone', id: m.id, newId: id });
@@ -537,9 +557,13 @@ async function addFiles(files) {
       const fixes = [rep.holes && pl(rep.holes, 'hole') + ' filled', rep.flipped && pl(rep.flipped, 'face') + ' turned',
         rep.shells && pl(rep.shells, 'inside-out part') + ' fixed', rep.removed && pl(rep.removed, 'broken triangle') + ' removed'].filter(Boolean);
       if (fixes.length) repaired.push(`${name}: ${fixes.join(', ')}`);
-      if (S.autoFlat) layFlat(pos);
+      // hollow check first, in the file's own orientation: "lay flat" would put an open-base shell
+      // on its roof
       recenter(pos);
-      added.push(addModel(name, pos, { x: 0, y: 0 }));
+      let cmap = columnMap(pos);
+      let hollowIn = hollowInfo(cmap).hollow;
+      if (S.autoFlat && !hollowIn) { layFlat(pos); recenter(pos); cmap = columnMap(pos); hollowIn = hollowInfo(cmap).hollow; }
+      added.push(addModel(name, pos, { x: 0, y: 0, hollowIn }).then((m) => { m._cmap = cmap; m._cmapPos = m.pos; return m; }));
     } catch (e) {
       showAlert(`${f.name}: ${e.message}`);
     }
@@ -553,7 +577,43 @@ async function addFiles(files) {
     updateStatus();
     console.info('Repaired on import:\n' + repaired.join('\n'));
   }
-  await checkBases(newModels);
+  await checkBases(newModels.filter((m) => !m.hollowIn)); // an open-base shell is meant to stand on its rim
+  await offerHoles(newModels.filter((m) => m.hollowIn || S.hollowMode !== 'off'));
+}
+
+// ---- vent holes ----
+function modelMap(m) { // column map of the model's mesh, kept until the mesh changes
+  if (m._cmapPos !== m.pos) { m._cmap = columnMap(m.pos); m._cmapPos = m.pos; }
+  return m._cmap;
+}
+// every hollow model gets asked once: imported hollow, or hollowed here
+async function offerHoles(list) {
+  list = list.filter((m) => models.includes(m) && !(m.holes && m.holes.length));
+  if (!list.length) return;
+  const imp = list.filter((m) => m.hollowIn), own = list.filter((m) => !m.hollowIn);
+  const names = (a) => a.slice(0, 3).map((m) => `"${m.name}"`).join(', ') + (a.length > 3 ? ` and ${a.length - 3} more` : '');
+  const lines = [];
+  if (imp.length) lines.push(`${names(imp)} ${imp.length > 1 ? 'were' : 'was'} imported hollow.`);
+  if (own.length) lines.push(`${names(own)} ${own.length > 1 ? 'are' : 'is'} hollowed by ArchNest.`);
+  const n = S.ventN;
+  const msg = lines.join('\n') + `\n\nHollow models need vent holes: resin drains out and the inside does not suck onto the plate. ArchNest can add ${n} small half-round hole${n > 1 ? 's' : ''} (${S.ventD} mm) per model at the very bottom edge, well away from the teeth.\n\nYou can move or add holes later with the Holes tool.`;
+  if (!(await askConfirm(msg, { title: 'Add vent holes?', ok: 'Add holes', cancel: 'No holes' }))) return;
+  pushUndo();
+  addAutoHoles(list);
+}
+function addAutoHoles(list) {
+  let added = 0;
+  const none = [];
+  for (const m of list) {
+    const res = autoHoles(modelMap(m), { r: S.ventD / 2, count: S.ventN, wall: m.hollowIn ? null : S.hollowWall, base: m.cut || 0, existing: m.holes || [] });
+    if (!res.holes.length) { none.push(m.name); continue; }
+    m.holes = [...(m.holes || []), ...res.holes];
+    rebuildHoles(m);
+    added += res.holes.length;
+  }
+  invalidate(); saveBuildSoon(); updateToolBadges();
+  note = `Added ${added} vent hole${added === 1 ? '' : 's'}.${none.length ? ` No safe spot found on ${none.join(', ')}: add holes there by hand (Holes, Click to add).` : ''}${S.hollowMode === 'off' && list.some((m) => !m.hollowIn) ? ' Holes are only cut into hollow models: turn on Hollow.' : ''}`;
+  updateStatus();
 }
 
 // Models whose base doesn't rest flat on the plate: suggest a cut height that flattens it and ask.
@@ -701,7 +761,7 @@ async function exportSTL() {
 const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const ground = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-let deadMode = false, supMode = false;
+let deadMode = false, supMode = false, holeMode = false;
 let drag = null;
 
 function setRay(e) {
@@ -744,6 +804,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     }
     return;
   }
+  if (holeMode) { holeClick(); return; }
   if (supMode) { supportClick(); return; }
   const hits = ray.intersectObjects(modelGroup.children, true);
   if (!hits.length) { drag = { empty: true, start }; return; }
@@ -800,7 +861,7 @@ window.addEventListener('pointerup', (e) => {
 // ---------------- undo / redo and copy / paste (plate changes in the current tab) ----------------
 const undoStack = [], redoStack = [];
 const snapModel = (m) => ({ m, x: m.mesh.position.x, y: m.mesh.position.y, a: m.mesh.rotation.z, pos: m.pos, cut: m.cut || 0, lift: m.lift || 0,
-  sup: m.sup ? m.sup.map((q) => ({ ...q })) : null, supScale: m.supScale || 1, off: !!m.off });
+  sup: m.sup ? m.sup.map((q) => ({ ...q })) : null, supScale: m.supScale || 1, off: !!m.off, holes: m.holes ? m.holes.map((h) => ({ ...h })) : null });
 const snapshot = () => models.map(snapModel);
 function pushUndo(snap) { undoStack.push(snap || snapshot()); if (undoStack.length > 60) undoStack.shift(); redoStack.length = 0; }
 function clearHistory() { undoStack.length = 0; redoStack.length = 0; }
@@ -823,15 +884,16 @@ async function restoreSnap(snap) {
       m.whenReady = request({ type: 'footprint', id: m.id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; });
       waits.push(m.whenReady);
     }
-    Object.assign(m, { cut: r.cut, lift: r.lift, sup: r.sup ? r.sup.map((q) => ({ ...q })) : null, supScale: r.supScale, off: r.off });
+    Object.assign(m, { cut: r.cut, lift: r.lift, sup: r.sup ? r.sup.map((q) => ({ ...q })) : null, supScale: r.supScale, off: r.off, holes: r.holes ? r.holes.map((h) => ({ ...h })) : null });
     m.mesh.position.x = r.x; m.mesh.position.y = r.y; m.mesh.rotation.z = r.a;
     rebuildSupports(m);
+    rebuildHoles(m);
   }
   const order = new Map(snap.map((r, i) => [r.m, i]));
   models.sort((a, b) => order.get(a) - order.get(b));
   selected.clear(); colorize(); renderList();
   await Promise.all(waits);
-  renderList(); scheduleValidate(); saveBuildSoon(); updateToolBadges();
+  renderList(); scheduleValidate(); saveBuildSoon(); updateToolBadges(); invalidate();
 }
 let restoring = false;
 async function undo() {
@@ -854,7 +916,7 @@ function copySel(cutToo) {
   const list = [...selected];
   if (!list.length) return;
   clip = list.map((m) => ({ name: m.name, pos: m.pos, x: m.mesh.position.x, y: m.mesh.position.y, a: m.mesh.rotation.z, cut: m.cut || 0, lift: m.lift || 0,
-    sup: m.sup ? m.sup.map((q) => ({ ...q })) : null, supScale: m.supScale || 1 }));
+    sup: m.sup ? m.sup.map((q) => ({ ...q })) : null, supScale: m.supScale || 1, holes: m.holes, hollowIn: m.hollowIn }));
   if (cutToo) { pushUndo(); removeModels(list); }
   note = `${cutToo ? 'Cut' : 'Copied'} ${list.length} model${list.length > 1 ? 's' : ''}. Ctrl+V pastes.`;
   updateStatus();
@@ -867,7 +929,7 @@ async function paste() {
   const out = [];
   for (const c of clip) {
     c.x += 8; c.y -= 8; // each paste lands a bit further along
-    const m = createModel(c.name, c.pos.slice(), { x: c.x, y: c.y, angle: c.a, cut: c.cut, lift: c.lift, sup: c.sup ? c.sup.map((q) => ({ ...q })) : null, supScale: c.supScale });
+    const m = createModel(c.name, c.pos.slice(), { x: c.x, y: c.y, angle: c.a, cut: c.cut, lift: c.lift, sup: c.sup ? c.sup.map((q) => ({ ...q })) : null, supScale: c.supScale, holes: c.holes, hollowIn: c.hollowIn });
     models.push(m); modelGroup.add(m.mesh);
     store.putGeom(m.uid, m.name, m.pos);
     selected.add(m); out.push(m);
@@ -906,11 +968,12 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'l') act('flat');
   else if (k === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); act('dup'); }
   else if (k === 'a' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); models.forEach((m) => selected.add(m)); colorize(); }
-  else if (k === 'escape') { selected.clear(); if (deadMode) toggleDead(); if (supMode) setPlacement(false); colorize(); }
+  else if (k === 'escape') { selected.clear(); if (deadMode) toggleDead(); if (supMode) setPlacement(false); if (holeMode) setHoleMode(false); colorize(); }
 });
 
 function toggleDead() {
   deadMode = !deadMode;
+  if (deadMode && holeMode) setHoleMode(false);
   $('btnDead').classList.toggle('active', deadMode);
   $('btnDead').textContent = deadMode ? 'Done marking' : 'Mark dead zones';
   view.classList.toggle('deadmode', deadMode);
@@ -997,8 +1060,10 @@ function setCut(list, h) {
     m.cut = Math.max(0, Math.min(h, m.h - 0.5));
     if (m.sup && m.cut > 0) m.sup = m.sup.filter((p) => p.z >= m.cut + 0.05);
     rebuildSupports(m);
+    if (m.holes) { for (const q of m.holes) if (q.half) q.z = m.cut; m.holes = m.holes.filter((q) => q.half || q.z - q.r > m.cut); rebuildHoles(m); }
   }
   scheduleValidate();
+  invalidate();
 }
 $('btnCutSel').onclick = () => { if (selected.size) pushUndo(); setCut([...selected], S.cutH); };
 $('btnCutAll').onclick = () => { pushUndo(); setCut(models.filter((m) => !m.off), S.cutH); };
@@ -1099,6 +1164,7 @@ function clearSupports() {
 function setPlacement(manual) {
   supMode = manual;
   if (supMode && deadMode) toggleDead();
+  if (supMode && holeMode) setHoleMode(false);
   for (const b of $('supPlace').children) b.classList.toggle('on', (b.dataset.v === 'manual') === manual);
   $('supPlaceNote').textContent = manual
     ? 'Click the underside of a model to add a support, click a support to remove it. Turn the view to look from below the plate.'
@@ -1168,12 +1234,13 @@ function openPanel(id) {
   }
   if ($('pSup').hidden && supMode) setPlacement(false); // leaving the supports panel ends manual editing
   if ($('pDead').hidden && deadMode) toggleDead(); // same for dead-zone marking
+  if ($('pHoles').hidden && holeMode) setHoleMode(false);
 }
 $('tools').onclick = (e) => { const b = e.target.closest('.tool'); if (b) openPanel(b.dataset.panel); };
 for (const p of document.querySelectorAll('.panel')) p.querySelector('.close').onclick = () => openPanel(p.id);
 
 // ---- hollow ----
-bindNum('hollowWall', 'hollowWall', () => invalidate());
+bindNum('hollowWall', 'hollowWall', () => { models.forEach(rebuildHoles); invalidate(); });
 bindNum('holeD', 'holeD', () => invalidate());
 // hollowing belongs to each build (a new build starts solid), it is not a global setting
 S.hollowMode = 'off';
@@ -1181,18 +1248,93 @@ $('hollowMode').value = S.hollowMode;
 const setHollow = (v) => { S.hollowMode = v; $('hollowMode').value = v; if (builds[active]) builds[active].hollow = v; saveBuildSoon(); invalidate(); updateToolBadges(); };
 $('hollowMode').onchange = () => setHollow($('hollowMode').value);
 let showLayerAfterSlice = false;
-$('btnHollowApply').onclick = () => {
+$('btnHollowApply').onclick = async () => {
   if (S.hollowMode === 'off') setHollow('open');
   updateToolBadges();
   showLayerAfterSlice = true; // after the next slice, open the layer view halfway up to show the hollow inside
   $('status').textContent = `Hollow applied (${S.hollowMode === 'open' ? 'open base' : 'drain holes'}, ${S.hollowWall} mm walls). Click Slice to make the print file: the layer slider then shows the walls.`;
+  await offerHoles(exportable());
 };
+// ---- vent holes panel ----
+bindNum('ventD', 'ventD');
+bindNum('ventN', 'ventN');
+$('ventBase').checked = S.ventBase !== false;
+$('ventBase').onchange = () => { S.ventBase = $('ventBase').checked; saveSettings(); };
+function setHoleMode(on) {
+  holeMode = on;
+  if (on && supMode) setPlacement(false);
+  if (on && deadMode) toggleDead();
+  $('btnHoleClick').classList.toggle('on', on);
+  $('btnHoleClick').textContent = on ? 'Done adding' : 'Click to add';
+  view.classList.toggle('holemode', on);
+  if (on) $('status').textContent = 'Click the side of a model to put a vent hole there. Click a hole to remove it. Esc when done.';
+  else updateStatus();
+}
+$('btnHoleClick').onclick = () => setHoleMode(!holeMode);
+$('btnHoleAuto').onclick = () => {
+  const list = selected.size ? [...selected] : exportable();
+  if (!list.length) { showAlert('No models on the plate.'); return; }
+  pushUndo();
+  addAutoHoles(list);
+};
+$('btnHoleClear').onclick = async () => {
+  const list = (selected.size ? [...selected] : models).filter((m) => m.holes && m.holes.length);
+  if (!list.length) return;
+  const n = list.reduce((s, m) => s + m.holes.length, 0);
+  if (!(await askConfirm(`${n} vent hole${n > 1 ? 's' : ''} on ${selected.size ? 'the selected models' : 'all models'} ${n > 1 ? 'are' : 'is'} removed. Ctrl+Z brings them back.`, { title: 'Remove vent holes?', ok: 'Remove', danger: true }))) return;
+  pushUndo();
+  for (const m of list) { m.holes = null; rebuildHoles(m); }
+  invalidate(); saveBuildSoon(); updateToolBadges();
+};
+// click in hole mode: remove the hole under the pointer, or add one where the side wall was clicked
+function holeClick() {
+  const hit = ray.intersectObjects(models.map((m) => m.mesh), false)[0];
+  if (!hit) return;
+  const m = models.find((x) => x.mesh === hit.object);
+  if (!m) return;
+  const p = m.mesh.worldToLocal(hit.point.clone());
+  const at = (m.holes || []).findIndex((h) => Math.hypot(h.x - p.x, h.y - p.y) < h.r + 1.5 && p.z > h.z - h.r - 1 && p.z < h.z + (h.lift || 0) + h.r + 1);
+  if (at >= 0) {
+    pushUndo();
+    m.holes.splice(at, 1);
+    rebuildHoles(m); invalidate(); saveBuildSoon(); updateToolBadges();
+    $('status').textContent = 'Hole removed.';
+    return;
+  }
+  const r = S.ventD / 2, base = m.cut || 0;
+  if (p.z < base) return;
+  const n = hit.face ? hit.face.normal : null;
+  const nl = n ? Math.hypot(n.x, n.y) : 0;
+  if (nl < 0.35) { $('status').textContent = 'Click a side wall of the model, not its top or bottom.'; return; }
+  const nx = n.x / nl, ny = n.y / nl;
+  const M = modelMap(m), wall = m.hollowIn ? null : S.hollowWall;
+  let h;
+  if (S.ventBase !== false) {
+    // half-round on the base, straight below the click (moved to where the wall meets the base)
+    const s = edgeAlong(M, p.x, p.y, nx, ny, base + r * 0.5);
+    if (s === null) { $('status').textContent = 'No wall at the base below that point. Click closer to the bottom edge.'; return; }
+    const x = p.x + nx * s, y = p.y + ny * s;
+    const f = fitBaseHole(M, x, y, nx, ny, base, r, wall, 0);
+    if (f.why) { $('status').textContent = `Can't put a hole there: ${f.why}.`; return; }
+    h = { x: +x.toFixed(3), y: +y.toFixed(3), z: base, nx: +nx.toFixed(4), ny: +ny.toFixed(4), r, len: f.len, half: true, ...(f.lift ? { lift: f.lift } : {}) };
+  } else {
+    const z = Math.max(base + r + 0.3, p.z);
+    const f = probeHole(M, p.x, p.y, nx, ny, z, r, wall, 0);
+    if (f.why) { $('status').textContent = `Can't put a hole there: ${f.why}.`; return; }
+    h = { x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +z.toFixed(3), nx: +nx.toFixed(4), ny: +ny.toFixed(4), r, len: f.len, half: false };
+  }
+  pushUndo();
+  m.holes = [...(m.holes || []), h];
+  rebuildHoles(m); invalidate(); saveBuildSoon(); updateToolBadges();
+  $('status').textContent = `Hole added (${m.holes.length} on ${m.name}).${S.hollowMode === 'off' && !m.hollowIn ? ' It is only cut if the model is hollow: turn on Hollow.' : ''}`;
+}
 // small dots on the tool buttons when something is applied
 function updateToolBadges() {
   const tb = (id, on) => document.querySelector(`.tool[data-panel=${id}]`).classList.toggle('has', !!on);
   tb('pCut', models.some((m) => m.cut > 0));
   tb('pSup', models.some((m) => m.sup && m.sup.length));
   tb('pHollow', S.hollowMode !== 'off');
+  tb('pHoles', models.some((m) => m.holes && m.holes.length));
   tb('pDead', dead.length);
   $('hollowState').textContent = S.hollowMode === 'off' ? 'Hollowing is off: models print solid.'
     : `Applied: ${S.hollowMode === 'open' ? 'open base' : 'drain holes'}, ${S.hollowWall} mm walls. The models are hollowed when you click Slice.`;
@@ -1615,7 +1757,7 @@ function buildRecord(b) {
   for (const k of PRINTER_KEYS) rec[k] = on ? S[k] : b[k];
   if (b.expo) rec.expo = b.expo;
   rec.hollow = (on ? S.hollowMode : b.hollow) || 'off';
-  rec.models = list.map((m) => ({ uid: m.uid, name: m.name, x: m.mesh.position.x, y: m.mesh.position.y, angle: m.mesh.rotation.z, cut: m.cut || 0, lift: m.lift || 0, sup: m.sup || null, supScale: m.supScale || 1 }));
+  rec.models = list.map((m) => ({ uid: m.uid, name: m.name, x: m.mesh.position.x, y: m.mesh.position.y, angle: m.mesh.rotation.z, cut: m.cut || 0, lift: m.lift || 0, sup: m.sup || null, supScale: m.supScale || 1, holes: m.holes || null, hollowIn: !!m.hollowIn }));
   return rec;
 }
 function saveBuild(b) { if (b) store.putBuild(buildRecord(b)).catch((e) => console.warn('save build', e)); }
@@ -1642,7 +1784,7 @@ async function restoreBuilds() {
     for (const mr of r.models || []) {
       const g = await store.getGeom(mr.uid).catch(() => null);
       if (!g) continue;
-      b.models.push(createModel(mr.name, g.pos, { x: mr.x, y: mr.y, angle: mr.angle, cut: mr.cut, lift: mr.lift, sup: mr.sup, supScale: mr.supScale }, mr.uid));
+      b.models.push(createModel(mr.name, g.pos, { x: mr.x, y: mr.y, angle: mr.angle, cut: mr.cut, lift: mr.lift, sup: mr.sup, supScale: mr.supScale, holes: mr.holes, hollowIn: mr.hollowIn }, mr.uid));
     }
     builds.push(b);
   }
@@ -1663,6 +1805,15 @@ initPrint({
   machine: () => ({ name: PRINTERS[S.printer].name, w: S.w, d: S.d, h: S.h || 235, resX: Math.round(S.resX), resY: Math.round(S.resY) }),
   meshes: () => exportable().flatMap((m) => (m.supMesh ? [m.mesh, m.supMesh] : [m.mesh])),
   hollow: () => ({ mode: S.hollowMode, wall: S.hollowWall, holeD: S.holeD }),
+  holes: () => exportable().flatMap((m) => {
+    if (!m.holes || !m.holes.length || (S.hollowMode === 'off' && !m.hollowIn)) return [];
+    m.mesh.updateWorldMatrix(true, false);
+    const a = m.mesh.rotation.z, c = Math.cos(a), s = Math.sin(a);
+    return m.holes.map((h) => {
+      const p = m.mesh.localToWorld(new THREE.Vector3(h.x, h.y, h.z));
+      return { x: p.x, y: p.y, z: p.z, nx: h.nx * c - h.ny * s, ny: h.nx * s + h.ny * c, r: h.r, lift: h.lift || 0, half: !!h.half, len: holeLen(m, h), out: 1.5 };
+    });
+  }),
   hasBad: () => exportable().some((m) => m.bad),
   dead: () => dead,
   changed: () => { refreshExpo(); saveBuildSoon(); },
@@ -1677,4 +1828,4 @@ initPrint({
 startFresh();
 
 // test hook
-window.__ta = { models, addFiles, arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize };
+window.__ta = { models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize };

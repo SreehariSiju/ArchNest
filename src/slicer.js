@@ -137,6 +137,39 @@ export async function sliceModels(renderer, meshes, cfg, onProgress, isCancelled
   }));
   fill.frustumCulled = false;
   const fillScene = new THREE.Scene(); fillScene.add(fill);
+  // vent holes (side tunnels): their cross-section in a layer is a rectangle, drawn black over the fill
+  const holes = (cfg.holes || []).filter((h) => h.r > 0);
+  let holeScene = null, holeGeo = null;
+  if (holes.length) {
+    holeGeo = new THREE.BufferGeometry();
+    holeGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(holes.length * 18), 3));
+    const hm = new THREE.Mesh(holeGeo, new THREE.MeshBasicMaterial({ color: 0x000000, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+    hm.frustumCulled = false;
+    holeScene = new THREE.Scene(); holeScene.add(hm);
+  }
+  // width of a hole at height dz above its bottom: arch = straight sides up to `lift`, then a half circle
+  const holeHalfW = (h, dz) => {
+    const lift = h.lift || 0;
+    if (dz < (h.half ? 0 : -h.r) || dz > lift + h.r) return 0;
+    if (dz <= lift) return h.half || lift ? h.r : Math.sqrt(Math.max(0, h.r * h.r - dz * dz));
+    const d = dz - lift;
+    return Math.sqrt(Math.max(0, h.r * h.r - d * d));
+  };
+  const holeLayer = (zl) => {
+    const a = holeGeo.attributes.position.array;
+    let n = 0;
+    for (const h of holes) {
+      const hw = holeHalfW(h, zl - h.z);
+      if (hw < 1e-3) continue;
+      const ux = -h.ny * hw, uy = h.nx * hw;
+      const ax = h.x + h.nx * h.out, ay = h.y + h.ny * h.out, bx = h.x - h.nx * h.len, by = h.y - h.ny * h.len;
+      a.set([ax + ux, ay + uy, 0, ax - ux, ay - uy, 0, bx - ux, by - uy, 0, ax + ux, ay + uy, 0, bx - ux, by - uy, 0, bx + ux, by + uy, 0], n * 18);
+      n++;
+    }
+    holeGeo.attributes.position.needsUpdate = true;
+    holeGeo.setDrawRange(0, n * 6);
+    return n;
+  };
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
   const pack = packMaterial();
   const packQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pack);
@@ -245,6 +278,23 @@ export async function sliceModels(renderer, meshes, cfg, onProgress, isCancelled
       }
       holeCount = H.holes.length;
     }
+    // with a closed hollow base, side holes on the base also open the floor wall where they go in,
+    // so the tunnel reaches the cavity
+    if (H && hollow.mode === 'holes' && holes.some((h) => h.half)) {
+      if (!H.hole) H.hole = new Uint8Array(H.cw * H.ch);
+      for (const h of holes) {
+        if (!h.half) continue;
+        for (let cy = 0; cy < H.ch; cy++) {
+          const y = bedY / 2 - (r0 + (cy + 0.5) * H.g) * py;
+          for (let cx = 0; cx < H.cw; cx++) {
+            const x = -bedX / 2 + (c0 + (cx + 0.5) * H.f) * px;
+            const dx = x - h.x, dy = y - h.y;
+            const along = -(dx * h.nx + dy * h.ny), side = Math.abs(dx * -h.ny + dy * h.nx);
+            if (along >= -h.out && along <= h.len && side <= h.r) H.hole[cy * H.cw + cx] = 1;
+          }
+        }
+      }
+    }
 
     const lag = H ? H.k : 0;
     for (let i = 0; i < nL + lag; i++) {
@@ -270,6 +320,7 @@ export async function sliceModels(renderer, meshes, cfg, onProgress, isCancelled
         H.tex.needsUpdate = true;
       }
       setLayer(L);
+      const nHole = holeScene ? holeLayer((L + 0.5) * layerHeight) : 0;
       const enc = new RleEncoder(1 << 14);
       enc.push(0, r0 * resX); // rows above the models
       for (let ty = 0; ty < tilesY && winW; ty++) {
@@ -283,6 +334,7 @@ export async function sliceModels(renderer, meshes, cfg, onProgress, isCancelled
           clearRT(rt, tileW, th);
           renderer.render(scene, cam);
           renderer.render(fillScene, quadCam);
+          if (nHole) renderer.render(holeScene, cam);
           pack.uniforms.width.value = tw;
           pack.uniforms.useCav.value = H ? 1 : 0;
           pack.uniforms.off.value.set(cc, rr); pack.uniforms.th.value = th;
@@ -331,7 +383,8 @@ export async function sliceModels(renderer, meshes, cfg, onProgress, isCancelled
     rt.dispose(); prt.dispose(); back.dispose(); front.dispose(); pack.dispose();
     fill.geometry.dispose(); fill.material.dispose(); packQuad.geometry.dispose();
     if (H) { H.rt.dispose(); H.prt.dispose(); H.tex.dispose(); }
+    if (holeScene) { holeGeo.dispose(); holeScene.children[0].material.dispose(); }
   }
   const volumeMl = (litTotal * px * py * layerHeight) / 1000;
-  return { layers, volumeMl, maxZ, holes: holeCount, win: { c0, c1, r0, r1 } };
+  return { layers, volumeMl, maxZ, holes: holeCount, vents: holes.length, win: { c0, c1, r0, r1 } };
 }

@@ -62,7 +62,8 @@ li .x:hover { color: var(--strong); }
 #status { position: absolute; left: 12px; bottom: 30px; background: var(--glass); padding: 6px 10px; border-radius: 5px; font-size: 13px; }
 #status:empty { display: none; }
 #keys { position: absolute; left: 12px; right: 12px; bottom: 8px; font-size: 11px; color: var(--faint); }
-#view.deadmode canvas { cursor: crosshair; }
+#view.deadmode canvas, #view.holemode canvas { cursor: crosshair; }
+#btnHoleClick.on { background: #2f6fd6; border-color: #3b7ce6; color: #fff; }
 
 .wide, button.wide { width: 100%; margin-top: 8px; }
 .lbl { display: block; font-size: 12px; color: var(--muted); }

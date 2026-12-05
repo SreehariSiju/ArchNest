@@ -71,7 +71,7 @@ export function recenter(pos) {
 // Scans are often exported as several overlapping shells (base + teeth), and some of them come out
 // inside-out. The slicer counts surface crossings, so an inside-out shell cancels the solid around it
 // and leaves a void in the print. Turn every closed inside-out shell the right way round (a closed
-// shell fully inside another one becomes solid too: dental models are meant to be solid).
+// shell fully inside another one is left alone: that is the cavity of a hollowed model).
 // Returns the number of shells flipped. Works in place.
 export function fixShells(pos) {
   const nT = pos.length / 9;
@@ -256,8 +256,19 @@ function flipInsideOut(tri, P) {
   }
   const open = new Set();
   for (let e = 0; e < bal.length; e++) if (bal[e] !== 0) open.add(find(E.ea[e]));
+  // a closed inside-out shell that sits wholly inside a bigger right-way-round shell is the cavity
+  // of a model that was hollowed on purpose: keep it. Others are turned round.
+  const box = new Map();
+  for (let t = 0; t < nT; t++) {
+    const s = find(tri[t * 3]);
+    let bb = box.get(s);
+    if (!bb) box.set(s, bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    for (let k = 0; k < 3; k++) { const i = tri[t * 3 + k] * 3; for (let d = 0; d < 3; d++) { const v = P[i + d]; if (v < bb[d]) bb[d] = v; if (v > bb[d + 3]) bb[d + 3] = v; } }
+  }
+  const inside = (a, b) => a[0] > b[0] && a[1] > b[1] && a[2] > b[2] && a[3] < b[3] && a[4] < b[4] && a[5] < b[5];
+  const isCavity = (s, v) => { for (const [o, w] of vol) if (o !== s && w > -v && !open.has(o) && inside(box.get(s), box.get(o))) return true; return false; };
   const flipS = new Set();
-  for (const [s, v] of vol) if (v < 0 && !open.has(s)) flipS.add(s);
+  for (const [s, v] of vol) if (v < 0 && !open.has(s) && !isCavity(s, v)) flipS.add(s);
   if (!flipS.size) return 0;
   for (let t = 0; t < nT; t++) if (flipS.has(find(tri[t * 3]))) { const x = tri[t * 3 + 1]; tri[t * 3 + 1] = tri[t * 3 + 2]; tri[t * 3 + 2] = x; }
   return flipS.size;
