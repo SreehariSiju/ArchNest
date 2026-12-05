@@ -181,11 +181,18 @@ Got a damaged spot on your LCD? Click **Mark dead zones** and pick a tool:
 - Zones are saved per printer and come back every time you pick that printer.
 - **Arrange** keeps models off the zones, and any model sitting on one turns red.
 
+### Repair and flat bases on import
+
+- Every model is repaired as it loads: broken and duplicate triangles are removed, faces pointing the wrong way are turned, holes are filled and inside-out parts are fixed. The status line says what was repaired.
+- If a model's base doesn't rest flat on the plate, ArchNest shows how much of it touches and suggests the cut height that makes it flat. You can change the height, then **Cut** or **Leave as is**.
+
 ### Moving models by hand
 
 - Click to select a model, **Shift+click** to select several, and drag to move them.
 - The toolbar at the bottom has **Rotate ±15°**, **Flip**, **Lay flat**, **Duplicate** and **Delete**.
 - **View cube** (top right): click a face to jump to that view, or click and drag it to turn the plate.
+- **Ctrl+Z** undoes and **Ctrl+Y** redoes plate changes (moving, rotating, deleting, cutting, supports, arranging, importing).
+- **Ctrl+C**, **Ctrl+X** and **Ctrl+V** copy, cut and paste models.
 
 ### Collision checks
 

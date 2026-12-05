@@ -107,3 +107,241 @@ export function fixShells(pos) {
   }
   return flipS.size;
 }
+
+// ---------- repair on import ----------
+// Cleans a triangle soup in place where it can and returns a (possibly longer) array:
+//  - drops degenerate triangles (two corners the same, or no area) and exact duplicates
+//  - makes neighbouring triangles agree on which side is outside (flips the odd ones)
+//  - fills holes (open edge loops, up to 4000 corners each) with ear-clipped triangles
+//  - then turns closed inside-out shells the right way round (fixShells)
+// Returns { pos, removed, flipped, holes, shells }.
+export function repairMesh(pos) {
+  const nT0 = pos.length / 9;
+  // weld corners with identical coordinates (typed hash table on the float bits)
+  const bits = new Uint32Array(pos.buffer, pos.byteOffset, pos.length);
+  let size = 1; while (size < nT0 * 6) size <<= 1;
+  const table = new Int32Array(size).fill(-1), mask = size - 1;
+  const P = new Float32Array(pos.length), PB = new Uint32Array(P.buffer);
+  const corner = new Int32Array(nT0 * 3);
+  let nV = 0;
+  for (let c = 0; c < nT0 * 3; c++) {
+    const x = bits[c * 3], y = bits[c * 3 + 1], z = bits[c * 3 + 2];
+    let h = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
+    for (;;) {
+      const v = table[h];
+      if (v < 0) { table[h] = nV; PB[nV * 3] = x; PB[nV * 3 + 1] = y; PB[nV * 3 + 2] = z; corner[c] = nV++; break; }
+      if (PB[v * 3] === x && PB[v * 3 + 1] === y && PB[v * 3 + 2] === z) { corner[c] = v; break; }
+      h = (h + 1) & mask;
+    }
+  }
+  // drop degenerate and duplicate triangles
+  const tri = [];
+  const tsize = size, ttab = new Int32Array(tsize).fill(-1);
+  let removed = 0;
+  for (let t = 0; t < nT0; t++) {
+    const a = corner[t * 3], b = corner[t * 3 + 1], c = corner[t * 3 + 2];
+    if (a === b || b === c || a === c) { removed++; continue; }
+    const ux = P[b * 3] - P[a * 3], uy = P[b * 3 + 1] - P[a * 3 + 1], uz = P[b * 3 + 2] - P[a * 3 + 2];
+    const wx = P[c * 3] - P[a * 3], wy = P[c * 3 + 1] - P[a * 3 + 1], wz = P[c * 3 + 2] - P[a * 3 + 2];
+    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+    if (nx * nx + ny * ny + nz * nz < 1e-14) { removed++; continue; }
+    const lo = Math.min(a, b, c), hi = Math.max(a, b, c), mid = a + b + c - lo - hi;
+    let h = (Math.imul(lo, 73856093) ^ Math.imul(mid, 19349663) ^ Math.imul(hi, 83492791)) & mask, dup = false;
+    for (;;) {
+      const o = ttab[h];
+      if (o < 0) { ttab[h] = tri.length / 3; break; }
+      const p0 = tri[o * 3], p1 = tri[o * 3 + 1], p2 = tri[o * 3 + 2];
+      if (Math.min(p0, p1, p2) === lo && Math.max(p0, p1, p2) === hi && p0 + p1 + p2 === a + b + c) { dup = true; break; }
+      h = (h + 1) & mask;
+    }
+    if (dup) { removed++; continue; }
+    tri.push(a, b, c);
+  }
+  // undirected edges: first two triangles on each, and how many there are
+  const nT = tri.length / 3;
+  const E = edgeTable(tri);
+  const { e0, e1, en } = E;
+  // make neighbouring triangles agree on which side is outside
+  const hasDir = (t, a, b) => { for (let k = 0; k < 3; k++) if (tri[t * 3 + k] === a && tri[t * 3 + ((k + 1) % 3)] === b) return true; return false; };
+  const done = new Uint8Array(nT);
+  let flipped = 0;
+  for (let s = 0; s < nT; s++) {
+    if (done[s]) continue;
+    done[s] = 1;
+    const stack = [s];
+    while (stack.length) {
+      const t = stack.pop();
+      for (let k = 0; k < 3; k++) {
+        const a = tri[t * 3 + k], b = tri[t * 3 + ((k + 1) % 3)];
+        const e = E.get(a, b);
+        if (en[e] !== 2) continue;
+        const o = e0[e] === t ? e1[e] : e0[e];
+        if (done[o]) continue;
+        done[o] = 1;
+        if (hasDir(o, a, b)) { const x = tri[o * 3 + 1]; tri[o * 3 + 1] = tri[o * 3 + 2]; tri[o * 3 + 2] = x; flipped++; }
+        stack.push(o);
+      }
+    }
+  }
+  // holes: edges on only one triangle, chained into loops
+  const next = new Map();
+  for (let t = 0; t < nT; t++) for (let k = 0; k < 3; k++) {
+    const a = tri[t * 3 + k], b = tri[t * 3 + ((k + 1) % 3)];
+    if (en[E.get(a, b)] === 1) { const l = next.get(a); if (l) l.push(b); else next.set(a, [b]); }
+  }
+  let holes = 0;
+  const add = [];
+  for (const start of [...next.keys()]) {
+    while (next.get(start)?.length) {
+      const loop = [start];
+      let cur = next.get(start).pop();
+      let guard = 0;
+      while (cur !== start && guard++ < 200000) {
+        loop.push(cur);
+        const l = next.get(cur);
+        if (!l || !l.length) break;
+        cur = l.pop();
+      }
+      if (cur !== start || loop.length < 3 || loop.length > 4000) continue;
+      // the fill goes the other way round than the open edges
+      const f = earClip(loop.reverse(), P);
+      if (f) { add.push(...f); holes++; }
+    }
+  }
+  const all = add.length ? tri.concat(add) : tri;
+  const shells = flipInsideOut(all, P);
+  const out = new Float32Array(all.length * 3);
+  for (let i = 0; i < all.length; i++) { const v = all[i]; out[i * 3] = P[v * 3]; out[i * 3 + 1] = P[v * 3 + 1]; out[i * 3 + 2] = P[v * 3 + 2]; }
+  return { pos: out, removed, flipped, holes, shells };
+}
+
+// Undirected edges of an indexed mesh in a typed hash table: get(a, b) -> edge index;
+// e0 / e1 = first two triangles on the edge, en = how many triangles use it, ea = one end.
+function edgeTable(tri) {
+  const nT = tri.length / 3;
+  let size = 1; while (size < nT * 4) size <<= 1;
+  const mask = size - 1, slot = new Int32Array(size).fill(-1);
+  const cap = nT * 3;
+  const ea = new Int32Array(cap), eb = new Int32Array(cap), e0 = new Int32Array(cap), e1 = new Int32Array(cap).fill(-1), en = new Int32Array(cap);
+  let n = 0;
+  const look = (a, b, add, t) => {
+    const lo = a < b ? a : b, hi = a < b ? b : a;
+    let h = (Math.imul(lo, 73856093) ^ Math.imul(hi, 19349663)) & mask;
+    for (;;) {
+      const e = slot[h];
+      if (e < 0) { if (!add) return -1; slot[h] = n; ea[n] = lo; eb[n] = hi; e0[n] = t; en[n] = 1; return n++; }
+      if (ea[e] === lo && eb[e] === hi) { if (add) { if (en[e] === 1) e1[e] = t; en[e]++; } return e; }
+      h = (h + 1) & mask;
+    }
+  };
+  for (let t = 0; t < nT; t++) for (let k = 0; k < 3; k++) look(tri[t * 3 + k], tri[t * 3 + ((k + 1) % 3)], true, t);
+  return { get: (a, b) => look(a, b, false, 0), e0: e0.subarray(0, n), e1: e1.subarray(0, n), en: en.subarray(0, n), ea: ea.subarray(0, n) };
+}
+
+// fixShells on an indexed mesh: closed shells with negative volume are turned round. In place.
+function flipInsideOut(tri, P) {
+  const nT = tri.length / 3, nV = P.length / 3;
+  const par = new Int32Array(nV); for (let i = 0; i < nV; i++) par[i] = i;
+  const find = (a) => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
+  for (let t = 0; t < nT; t++) { const a = find(tri[t * 3]); par[find(tri[t * 3 + 1])] = a; par[find(tri[t * 3 + 2])] = find(tri[t * 3]); }
+  const vol = new Map(), E = edgeTable(tri), bal = new Int32Array(E.en.length);
+  for (let t = 0; t < nT; t++) {
+    const a = tri[t * 3] * 3, b = tri[t * 3 + 1] * 3, c = tri[t * 3 + 2] * 3, s = find(tri[t * 3]);
+    const v = P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1]) - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c]) + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c]);
+    vol.set(s, (vol.get(s) || 0) + v);
+    for (let k = 0; k < 3; k++) {
+      const x = tri[t * 3 + k], y = tri[t * 3 + ((k + 1) % 3)];
+      bal[E.get(x, y)] += x < y ? 1 : -1;
+    }
+  }
+  const open = new Set();
+  for (let e = 0; e < bal.length; e++) if (bal[e] !== 0) open.add(find(E.ea[e]));
+  const flipS = new Set();
+  for (const [s, v] of vol) if (v < 0 && !open.has(s)) flipS.add(s);
+  if (!flipS.size) return 0;
+  for (let t = 0; t < nT; t++) if (flipS.has(find(tri[t * 3]))) { const x = tri[t * 3 + 1]; tri[t * 3 + 1] = tri[t * 3 + 2]; tri[t * 3 + 2] = x; }
+  return flipS.size;
+}
+
+// Triangulate a closed 3D loop (vertex ids into P) by ear clipping in its best-fit plane.
+function earClip(loop, P) {
+  let nx = 0, ny = 0, nz = 0; // Newell normal
+  for (let i = 0; i < loop.length; i++) {
+    const a = loop[i] * 3, b = loop[(i + 1) % loop.length] * 3;
+    nx += (P[a + 1] - P[b + 1]) * (P[a + 2] + P[b + 2]);
+    ny += (P[a + 2] - P[b + 2]) * (P[a] + P[b]);
+    nz += (P[a] - P[b]) * (P[a + 1] + P[b + 1]);
+  }
+  const L = Math.hypot(nx, ny, nz);
+  if (L < 1e-12) return null;
+  nx /= L; ny /= L; nz /= L;
+  // 2D basis in the plane
+  let ux = Math.abs(nx) < 0.9 ? 1 : 0, uy = ux ? 0 : 1, uz = 0;
+  const d = ux * nx + uy * ny + uz * nz; ux -= d * nx; uy -= d * ny; uz -= d * nz;
+  const ul = Math.hypot(ux, uy, uz); ux /= ul; uy /= ul; uz /= ul;
+  const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+  const X = new Float64Array(loop.length), Y = new Float64Array(loop.length);
+  loop.forEach((id, i) => { const p = id * 3; X[i] = P[p] * ux + P[p + 1] * uy + P[p + 2] * uz; Y[i] = P[p] * vx + P[p + 1] * vy + P[p + 2] * vz; });
+  const idx = loop.map((_, i) => i);
+  const cross = (a, b, c) => (X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]);
+  const inside = (p, a, b, c) => cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0;
+  const out = [];
+  let guard = 0;
+  while (idx.length > 3 && guard++ < loop.length * loop.length) {
+    let cut = false;
+    for (let i = 0; i < idx.length; i++) {
+      const a = idx[(i + idx.length - 1) % idx.length], b = idx[i], c = idx[(i + 1) % idx.length];
+      if (cross(a, b, c) <= 1e-12) continue; // reflex or flat corner
+      let ok = true;
+      for (const p of idx) if (p !== a && p !== b && p !== c && inside(p, a, b, c)) { ok = false; break; }
+      if (!ok) continue;
+      out.push(loop[a], loop[b], loop[c]);
+      idx.splice(i, 1);
+      cut = true;
+      break;
+    }
+    if (!cut) { // no clean ear (twisted loop): fan the rest so the hole still closes
+      for (let i = 1; i + 1 < idx.length; i++) out.push(loop[idx[0]], loop[idx[i]], loop[idx[i + 1]]);
+      idx.length = 0;
+    }
+  }
+  if (idx.length === 3) out.push(loop[idx[0]], loop[idx[1]], loop[idx[2]]);
+  return out;
+}
+
+// ---------- is the base flat? ----------
+// Lowest point of the model under each cell (cell mm) of its footprint. Model must sit on z = 0.
+// Returns { flat, touching, cutH, height }:
+//   touching = share of the footprint resting on the plate (within 0.15 mm)
+//   cutH     = lowest cut height that makes at least 95 % of the footprint flat
+export function baseFlatness(pos, cell = 0.5) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, zMax = -Infinity, zMin = Infinity;
+  for (let i = 0; i < pos.length; i += 3) {
+    x0 = Math.min(x0, pos[i]); x1 = Math.max(x1, pos[i]); y0 = Math.min(y0, pos[i + 1]); y1 = Math.max(y1, pos[i + 1]);
+    zMax = Math.max(zMax, pos[i + 2]); zMin = Math.min(zMin, pos[i + 2]);
+  }
+  const W = Math.max(1, Math.ceil((x1 - x0) / cell) + 1), H = Math.max(1, Math.ceil((y1 - y0) / cell) + 1);
+  const lo = new Float32Array(W * H).fill(Infinity);
+  const put = (cx, cy, z) => { const k = cy * W + cx; if (z < lo[k]) lo[k] = z; };
+  for (let i = 0; i < pos.length; i += 9) {
+    const ax = pos[i], ay = pos[i + 1], az = pos[i + 2], bx = pos[i + 3], by = pos[i + 4], bz = pos[i + 5], cx = pos[i + 6], cy = pos[i + 7], cz = pos[i + 8];
+    for (const [x, y, z] of [[ax, ay, az], [bx, by, bz], [cx, cy, cz]]) put(Math.floor((x - x0) / cell), Math.floor((y - y0) / cell), z);
+    const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+    if (Math.abs(det) < 1e-12) continue; // seen edge-on from above
+    const i0 = Math.floor((Math.min(ax, bx, cx) - x0) / cell), i1 = Math.floor((Math.max(ax, bx, cx) - x0) / cell);
+    const j0 = Math.floor((Math.min(ay, by, cy) - y0) / cell), j1 = Math.floor((Math.max(ay, by, cy) - y0) / cell);
+    for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+      const px = x0 + (k + 0.5) * cell, py = y0 + (j + 0.5) * cell;
+      const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / det, l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / det, l3 = 1 - l1 - l2;
+      if (l1 < 0 || l2 < 0 || l3 < 0) continue;
+      put(k, j, l1 * az + l2 * bz + l3 * cz);
+    }
+  }
+  const zs = [];
+  for (const z of lo) if (z !== Infinity) zs.push(z - zMin);
+  zs.sort((a, b) => a - b);
+  if (!zs.length) return { flat: true, touching: 1, cutH: 0, height: zMax - zMin };
+  const touching = zs.filter((z) => z <= 0.15).length / zs.length;
+  const cutH = Math.ceil((zs[Math.min(zs.length - 1, Math.floor(zs.length * 0.95))] + 0.05) * 10) / 10;
+  return { flat: touching >= 0.85, touching, cutH, height: zMax - zMin };
+}

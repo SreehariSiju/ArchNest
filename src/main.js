@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { parseSTL, buildBinarySTL } from './stl.js';
-import { layFlat, flip, recenter, fixShells } from './geom.js';
+import { layFlat, flip, recenter, repairMesh, baseFlatness } from './geom.js';
 import { request, fire } from './client.js';
 import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice } from './print.js';
 import * as store from './store.js';
@@ -429,6 +429,7 @@ function removeModels(list) {
 }
 
 async function reshape(m, fn) { // change the mesh itself (flip / lay flat)
+  m.pos = m.pos.slice(); // new array: the undo history keeps the old one
   fn(m.pos);
   recenter(m.pos);
   m.mesh.geometry.dispose();
@@ -521,24 +522,77 @@ async function addFiles(files) {
       for (const e of entries) list.push({ name: e.name, data: Promise.resolve(e.data) });
     } catch (e) { alert(`${r.name}: ${e.message}`); }
   }
-  const added = [];
+  const added = [], repaired = [];
   let k = 0;
+  pushUndo();
   for (const f of list) {
     busy = `Loading ${++k}/${list.length}: ${f.name}`; updateStatus();
+    await new Promise((r) => setTimeout(r, 0)); // let the status line paint
     try {
-      const pos = parseSTL(await f.data);
-      fixShells(pos);
+      const name = f.name.replace(/\.stl$/i, '');
+      // repair: broken / duplicate triangles, faces pointing the wrong way, holes, inside-out shells
+      const rep = repairMesh(parseSTL(await f.data));
+      const pos = rep.pos;
+      const pl = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+      const fixes = [rep.holes && pl(rep.holes, 'hole') + ' filled', rep.flipped && pl(rep.flipped, 'face') + ' turned',
+        rep.shells && pl(rep.shells, 'inside-out part') + ' fixed', rep.removed && pl(rep.removed, 'broken triangle') + ' removed'].filter(Boolean);
+      if (fixes.length) repaired.push(`${name}: ${fixes.join(', ')}`);
       if (S.autoFlat) layFlat(pos);
       recenter(pos);
-      added.push(addModel(f.name.replace(/\.stl$/i, ''), pos, { x: 0, y: 0 }));
+      added.push(addModel(name, pos, { x: 0, y: 0 }));
     } catch (e) {
       alert(`${f.name}: ${e.message}`);
     }
   }
-  await Promise.all(added);
+  const newModels = await Promise.all(added);
   busy = '';
   if (S.autoArrange) await arrange(0);
   else scheduleValidate();
+  if (repaired.length) {
+    note = `Repaired ${repaired.length} model${repaired.length > 1 ? 's' : ''}: ${repaired.slice(0, 3).join('; ')}${repaired.length > 3 ? '; …' : ''}`;
+    updateStatus();
+    console.info('Repaired on import:\n' + repaired.join('\n'));
+  }
+  await checkBases(newModels);
+}
+
+// Models whose base doesn't rest flat on the plate: suggest a cut height that flattens it and ask.
+async function checkBases(list) {
+  for (const m of list) {
+    if (!models.includes(m) || m.cut > 0 || m.h < 3) continue;
+    const f = baseFlatness(m.pos);
+    if (f.flat) continue;
+    const h = Math.min(f.cutH, Math.round((m.h - 1) * 10) / 10);
+    selected.clear(); selected.add(m); colorize();
+    const ans = await askCut(m, f, h);
+    if (ans === null) continue;
+    pushUndo();
+    setCut([m], ans);
+  }
+}
+function askCut(m, f, h) {
+  return new Promise((resolve) => {
+    const tooMuch = h > Math.max(3, m.h * 0.3);
+    const d = document.createElement('div');
+    d.className = 'modal show';
+    d.innerHTML = `<div class="dialog" style="max-width:460px"><header><h3>Base is not flat</h3></header>
+      <div class="form" style="display:block;line-height:1.5">
+        <p style="margin:0 0 8px"><b class="nm"></b>: only <b>${Math.round(f.touching * 100)}%</b> of the bottom rests on the plate.</p>
+        <p style="margin:0 0 8px">Cutting the bottom off at <b>${h} mm</b> makes 95% of it flat. The model gets ${h} mm shorter.</p>
+        ${tooMuch ? '<p class="warn" style="margin:0 0 8px">That is a lot to cut off. Check the model, or cut less and add supports.</p>' : ''}
+        <label style="display:flex;align-items:center;gap:8px">Cut height <input type="number" step="0.1" min="0.1" style="width:80px"> mm</label>
+      </div>
+      <footer><span style="flex:1"></span><button data-a="no">Leave as is</button><button data-a="ok" class="primary">Cut</button></footer></div>`;
+    d.querySelector('.nm').textContent = m.name;
+    const inp = d.querySelector('input');
+    inp.value = h;
+    const done = (v) => { d.remove(); resolve(v); };
+    const ok = () => { const v = parseFloat(inp.value); done(v > 0 ? Math.min(v, m.h - 0.5) : null); };
+    d.onclick = (e) => { const a = e.target.dataset?.a; if (a === 'ok') ok(); else if (a === 'no') done(null); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') done(null); };
+    document.body.appendChild(d);
+    setTimeout(() => d.querySelector('[data-a="ok"]').focus(), 0);
+  });
 }
 
 // ---------------- arrange ----------------
@@ -700,7 +754,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   colorize();
   const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -hits[0].point.z);
   const p0 = new THREE.Vector3(); ray.ray.intersectPlane(plane, p0);
-  drag = { plane, p0, orig: [...selected].map((s) => [s, s.mesh.position.clone()]), moved: false };
+  drag = { plane, p0, orig: [...selected].map((s) => [s, s.mesh.position.clone()]), moved: false, snap: snapshot() };
   controls.enabled = false;
   renderer.domElement.setPointerCapture(e.pointerId);
 });
@@ -738,15 +792,97 @@ window.addEventListener('pointerup', (e) => {
     deadCommit();
   }
   if (drag && drag.empty && Math.hypot(e.clientX - drag.start.x, e.clientY - drag.start.y) < 4 && !e.shiftKey) { selected.clear(); colorize(); }
-  if (drag && drag.moved) { for (const [s] of drag.orig) s.off = false; scheduleValidate(); }
+  if (drag && drag.moved) { pushUndo(drag.snap); for (const [s] of drag.orig) s.off = false; scheduleValidate(); }
   drag = null;
   controls.enabled = true;
 });
+
+// ---------------- undo / redo and copy / paste (plate changes in the current tab) ----------------
+const undoStack = [], redoStack = [];
+const snapModel = (m) => ({ m, x: m.mesh.position.x, y: m.mesh.position.y, a: m.mesh.rotation.z, pos: m.pos, cut: m.cut || 0, lift: m.lift || 0,
+  sup: m.sup ? m.sup.map((q) => ({ ...q })) : null, supScale: m.supScale || 1, off: !!m.off });
+const snapshot = () => models.map(snapModel);
+function pushUndo(snap) { undoStack.push(snap || snapshot()); if (undoStack.length > 60) undoStack.shift(); redoStack.length = 0; }
+function clearHistory() { undoStack.length = 0; redoStack.length = 0; }
+async function restoreSnap(snap) {
+  const keep = new Set(snap.map((r) => r.m));
+  const gone = models.filter((m) => !keep.has(m));
+  if (gone.length) removeModels(gone);
+  const waits = [];
+  for (const r of snap) {
+    const m = r.m;
+    const back = !models.includes(m);
+    if (back || m.pos !== r.pos) {
+      m.pos = r.pos;
+      Object.assign(m, meshStats(m.pos));
+      if (back) { m.supMesh = null; makeModelMesh(m, m.pos); models.push(m); modelGroup.add(m.mesh); }
+      else { m.mesh.geometry.dispose(); m.mesh.geometry = makeGeo(m.pos); }
+      store.putGeom(m.uid, m.name, m.pos);
+      m.ready = false;
+      const copy = m.pos.slice();
+      m.whenReady = request({ type: 'footprint', id: m.id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; });
+      waits.push(m.whenReady);
+    }
+    Object.assign(m, { cut: r.cut, lift: r.lift, sup: r.sup ? r.sup.map((q) => ({ ...q })) : null, supScale: r.supScale, off: r.off });
+    m.mesh.position.x = r.x; m.mesh.position.y = r.y; m.mesh.rotation.z = r.a;
+    rebuildSupports(m);
+  }
+  const order = new Map(snap.map((r, i) => [r.m, i]));
+  models.sort((a, b) => order.get(a) - order.get(b));
+  selected.clear(); colorize(); renderList();
+  await Promise.all(waits);
+  renderList(); scheduleValidate(); saveBuildSoon(); updateToolBadges();
+}
+let restoring = false;
+async function undo() {
+  if (restoring) return;
+  if (!undoStack.length) { note = 'Nothing to undo.'; updateStatus(); return; }
+  restoring = true;
+  try { redoStack.push(snapshot()); await restoreSnap(undoStack.pop()); note = 'Undone (Ctrl+Y redoes).'; } finally { restoring = false; }
+  updateStatus();
+}
+async function redo() {
+  if (restoring) return;
+  if (!redoStack.length) { note = 'Nothing to redo.'; updateStatus(); return; }
+  restoring = true;
+  try { undoStack.push(snapshot()); await restoreSnap(redoStack.pop()); note = 'Redone.'; } finally { restoring = false; }
+  updateStatus();
+}
+// app clipboard for models (Ctrl+C / Ctrl+X / Ctrl+V)
+let clip = [];
+function copySel(cutToo) {
+  const list = [...selected];
+  if (!list.length) return;
+  clip = list.map((m) => ({ name: m.name, pos: m.pos, x: m.mesh.position.x, y: m.mesh.position.y, a: m.mesh.rotation.z, cut: m.cut || 0, lift: m.lift || 0,
+    sup: m.sup ? m.sup.map((q) => ({ ...q })) : null, supScale: m.supScale || 1 }));
+  if (cutToo) { pushUndo(); removeModels(list); }
+  note = `${cutToo ? 'Cut' : 'Copied'} ${list.length} model${list.length > 1 ? 's' : ''}. Ctrl+V pastes.`;
+  updateStatus();
+}
+async function paste() {
+  if (!clip.length) return;
+  if (builds[active]?.expo) { alert('This tab is an exposure test. Paste into a build tab.'); return; }
+  pushUndo();
+  selected.clear();
+  const out = [];
+  for (const c of clip) {
+    c.x += 8; c.y -= 8; // each paste lands a bit further along
+    const m = createModel(c.name, c.pos.slice(), { x: c.x, y: c.y, angle: c.a, cut: c.cut, lift: c.lift, sup: c.sup ? c.sup.map((q) => ({ ...q })) : null, supScale: c.supScale });
+    models.push(m); modelGroup.add(m.mesh);
+    store.putGeom(m.uid, m.name, m.pos);
+    selected.add(m); out.push(m);
+  }
+  renderList(); colorize();
+  await Promise.all(out.map((m) => m.whenReady));
+  scheduleValidate(); saveBuildSoon();
+  note = `Pasted ${out.length} model${out.length > 1 ? 's' : ''}.`; updateStatus();
+}
 
 // ---------------- actions ----------------
 async function act(a) {
   const list = [...selected];
   if (!list.length) return;
+  pushUndo();
   if (a === 'rotL' || a === 'rotR') { for (const m of list) m.mesh.rotation.z += (a === 'rotR' ? 1 : -1) * Math.PI / 12; scheduleValidate(); }
   if (a === 'flip') { for (const m of list) await reshape(m, flip); scheduleValidate(); }
   if (a === 'flat') { for (const m of list) await reshape(m, layFlat); scheduleValidate(); }
@@ -755,13 +891,19 @@ async function act(a) {
 }
 $('toolbar').addEventListener('click', (e) => { const a = e.target.dataset.act; if (a) act(a); });
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return; // normal text editing there
+  if (document.querySelector('.modal.show')) return;
   const k = e.key.toLowerCase();
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); if (deadMode) undoDead(); else undo(); return; }
+  if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); if (!deadMode) redo(); return; }
+  if (mod && k === 'c') { if (selected.size) { e.preventDefault(); copySel(false); } return; }
+  if (mod && k === 'x') { if (selected.size) { e.preventDefault(); copySel(true); } return; }
+  if (mod && k === 'v') { e.preventDefault(); paste(); return; }
   if (k === 'delete' || k === 'backspace') act('del');
   else if (k === 'r') act(e.shiftKey ? 'rotL' : 'rotR');
   else if (k === 'f') act('flip');
   else if (k === 'l') act('flat');
-  else if (k === 'z' && (e.ctrlKey || e.metaKey) && deadMode) { e.preventDefault(); undoDead(); }
   else if (k === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); act('dup'); }
   else if (k === 'a' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); models.forEach((m) => selected.add(m)); colorize(); }
   else if (k === 'escape') { selected.clear(); if (deadMode) toggleDead(); if (supMode) setPlacement(false); colorize(); }
@@ -840,9 +982,9 @@ for (const key of ['autoFlat', 'autoArrange']) {
 }
 $('btnAdd').onclick = () => $('fileInput').click();
 $('fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
-$('btnClear').onclick = () => { if (models.length && confirm('Remove all models?')) removeModels([...models]); };
-$('btnArrange').onclick = () => arrange(0);
-$('btnOptimize').onclick = () => arrange(15000);
+$('btnClear').onclick = () => { if (models.length && confirm('Remove all models? (Ctrl+Z brings them back)')) { pushUndo(); removeModels([...models]); } };
+$('btnArrange').onclick = () => { if (!arranging && models.length) pushUndo(); arrange(0); };
+$('btnOptimize').onclick = () => { if (!arranging && models.length) pushUndo(); arrange(15000); };
 $('btnDead').onclick = toggleDead;
 $('btnDeadClear').onclick = () => { if (dead.length && confirm('Clear all dead zones for this printer?')) { deadPush(); dead = []; deadCommit(); } };
 $('btnExport').onclick = exportSTL;
@@ -858,9 +1000,9 @@ function setCut(list, h) {
   }
   scheduleValidate();
 }
-$('btnCutSel').onclick = () => setCut([...selected], S.cutH);
-$('btnCutAll').onclick = () => setCut(models.filter((m) => !m.off), S.cutH);
-$('btnCutReset').onclick = () => setCut(selected.size ? [...selected] : [...models], 0);
+$('btnCutSel').onclick = () => { if (selected.size) pushUndo(); setCut([...selected], S.cutH); };
+$('btnCutAll').onclick = () => { pushUndo(); setCut(models.filter((m) => !m.off), S.cutH); };
+$('btnCutReset').onclick = () => { pushUndo(); setCut(selected.size ? [...selected] : [...models], 0); };
 
 // ---- supports ----
 const rebuildAllSupports = () => {
@@ -884,6 +1026,7 @@ async function autoSupports() {
   if (generating) return;
   const list = selected.size ? [...selected] : models.filter((m) => !m.off);
   if (!list.length) return;
+  pushUndo();
   generating = true;
   $('btnSupAuto').disabled = true;
   let n = 0, islands = 0, k = 0;
@@ -922,6 +1065,7 @@ $('btnTilt').onclick = async () => {
   const list = selected.size ? [...selected] : models.filter((m) => !m.off);
   if (!list.length) return;
   if (list.some((m) => m.sup?.length || m.cut > 0) && !confirm('Tilting removes the cut and supports of these models. Continue?')) return;
+  pushUndo();
   const a = (-S.tiltDeg * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
   for (const m of list) await reshape(m, (p) => { for (let i = 0; i < p.length; i += 3) { const y = p[i + 1], z = p[i + 2]; p[i + 1] = y * c - z * sn; p[i + 2] = y * sn + z * c; } });
   scheduleValidate();
@@ -947,6 +1091,7 @@ $('supPreset').onchange = () => {
 };
 function clearSupports() {
   const list = selected.size ? [...selected] : [...models];
+  pushUndo();
   for (const m of list) { m.sup = null; rebuildSupports(m); }
   note = '';
   scheduleValidate();
@@ -973,6 +1118,7 @@ setPlacement(false);
 // Clicks on rafts / feet (not near a pillar) fall through to the model behind them.
 function supportClick() {
   const hits = ray.intersectObjects(modelGroup.children, true);
+  if (hits.length) pushUndo();
   for (const h of hits) {
     const isSup = !!h.object.userData.support;
     const m = models.find((x) => x.mesh === (isSup ? h.object.parent : h.object));
@@ -1367,6 +1513,7 @@ function stashActive() {
 }
 function applyBuild(i) {
   active = i;
+  clearHistory();
   const b = builds[i];
   for (const m of models) modelGroup.remove(m.mesh);
   models.length = 0; selected.clear(); note = '';
