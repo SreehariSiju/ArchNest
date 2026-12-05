@@ -210,7 +210,11 @@ export function buildCTB(p) {
   f(p.exposure); f(p.bottomExposure); f(0);
   u(p.bottomCount); u(p.resX); u(p.resY);
   u(prevAddr[0]); u(H.layerDefAddr); u(nL); u(prevAddr[1]);
-  u(Math.round(p.printTime)); u(1);
+  // ProjectorType: 0 = show the layer images as they are, 1 = printer mirrors them left-right
+  // (UVtools: DisplayMirror Horizontally). Our images are already a true top-down view, so it
+  // must be 0, the same as ChituBox writes for the Mighty Revo (mirror type "none"). With 1 the
+  // prints came out mirrored.
+  u(Math.round(p.printTime)); u(0);
   u(H.printParamsAddr); u(60); u(1);
   hb.setUint16(o, p.lightPWM, true); o += 2;
   hb.setUint16(o, p.bottomPWM, true); o += 2;
