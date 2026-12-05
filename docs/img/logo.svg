@@ -1,9 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="#2f6fd6"/>
-  <path d="M128 330 L108 182 Q106 164 122 173 L186 214 L238 128 Q256 100 274 128 L326 214 L390 173 Q406 164 404 182 L384 330 Z"
-        fill="#fff" stroke="#fff" stroke-width="16" stroke-linejoin="round"/>
-  <circle cx="114" cy="168" r="20" fill="#fff"/>
-  <circle cx="256" cy="110" r="22" fill="#fff"/>
-  <circle cx="398" cy="168" r="20" fill="#fff"/>
-  <rect x="124" y="356" width="264" height="46" rx="23" fill="#fff"/>
+  <defs>
+    <clipPath id="archnest-tooth">
+      <path d="M256 140C216 110 150 104 128 150C108 196 124 250 146 300C160 340 162 410 196 416C226 420 224 340 256 340C288 340 286 420 316 416C350 410 352 340 366 300C388 250 404 196 384 150C362 104 296 110 256 140Z"/>
+    </clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#1c2d5a"/>
+  <g clip-path="url(#archnest-tooth)" fill="#fff">
+    <rect x="100" y="100" width="312" height="44"/>
+    <rect x="100" y="158" width="312" height="44"/>
+    <rect x="100" y="216" width="312" height="44"/>
+    <rect x="100" y="274" width="312" height="44"/>
+    <rect x="100" y="332" width="312" height="44"/>
+    <rect x="100" y="390" width="312" height="40"/>
+  </g>
 </svg>

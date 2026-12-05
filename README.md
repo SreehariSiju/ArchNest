@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SreehariSiju/ArchNest/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/SreehariSiju/ArchNest?label=download&color=2f6fd6"></a>
-  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2f6fd6">
-  <img alt="Linux" src="https://img.shields.io/badge/Linux-x64-2f6fd6">
+  <a href="https://github.com/SreehariSiju/ArchNest/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/SreehariSiju/ArchNest?label=download&color=1c2d5a"></a>
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1c2d5a">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-x64-1c2d5a">
   <img alt="License" src="https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey">
 </p>
 
