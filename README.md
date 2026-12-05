@@ -24,6 +24,8 @@
 
 ArchNest takes your dental STL files and turns them into a ready-to-print plate in a few clicks.
 
+> ✅ **Tested in daily lab use on the Phrozen Sonic Mighty Revo 14K and 16K:** slicing, sending over WiFi and real prints.
+
 | | |
 | --- | --- |
 | **Arrange** | Nests arches into each other's curves to fit more per plate. |
@@ -344,7 +346,7 @@ Click the ☀ / ☾ button at the top of the left panel. ArchNest remembers your
 
 | | |
 | --- | --- |
-| **Printers** | Phrozen Sonic Mighty Revo 16K and 14K built in. Any ChiTu-board LCD printer through *Custom printer* or by importing one of its files. |
+| **Printers** | Phrozen Sonic Mighty Revo 16K and 14K built in, and tested in daily lab use on both (slicing, sending and real prints). Any ChiTu-board LCD printer through *Custom printer* or by importing one of its files. |
 | **Model input** | `.stl` (binary and ASCII), `.zip` of STLs |
 | **Print output** | `.ctb` directly, and encrypted `.ctb`, `.goo`, `.prz` or `.pwmx` through UVtools |
 | **Settings import** | ChiTuBox `.cfgx` / `.cfg`, `.ctb`, other sliced files through UVtools, ArchNest `.json` |
