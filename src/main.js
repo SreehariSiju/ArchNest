@@ -5,7 +5,7 @@ import { layFlat, flip, recenter, repairMesh, baseFlatness } from './geom.js';
 import { request, fire } from './client.js';
 import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice } from './print.js';
 import * as store from './store.js';
-import { askText } from './ask.js';
+import { askText, askConfirm, showAlert } from './ask.js';
 import { readZip } from './zip.js';
 import { buildExpoPreview, disposeGroup } from './expoPreview.js';
 import { SUPPORT_DEFAULTS, autoSupportPoints, supportGeometry, liftFor, tipBase } from './supports.js';
@@ -510,7 +510,7 @@ async function addFiles(files) {
     .map((f) => ({ name: f.name, data: readDropped(f) }));
   reads.forEach((r) => r.data.catch(() => {}));
   if (!reads.length) return;
-  if (builds[active]?.expo) { alert('This tab is an exposure test. Click "+ New build" to start a plate with models.'); return; }
+  if (builds[active]?.expo) { showAlert('This tab is an exposure test. Click "+ New build" to start a plate with models.'); return; }
   // unpack zips into their STL files
   const list = [];
   for (const r of reads) {
@@ -518,9 +518,9 @@ async function addFiles(files) {
     busy = `Opening ${r.name}…`; updateStatus();
     try {
       const entries = await readZip(await r.data, (n) => /\.stl$/i.test(n) && !/(^|\/)__MACOSX\//.test(n));
-      if (!entries.length) alert(`${r.name}: no STL files inside.`);
+      if (!entries.length) showAlert(`${r.name}: no STL files inside.`);
       for (const e of entries) list.push({ name: e.name, data: Promise.resolve(e.data) });
-    } catch (e) { alert(`${r.name}: ${e.message}`); }
+    } catch (e) { showAlert(`${r.name}: ${e.message}`); }
   }
   const added = [], repaired = [];
   let k = 0;
@@ -541,7 +541,7 @@ async function addFiles(files) {
       recenter(pos);
       added.push(addModel(name, pos, { x: 0, y: 0 }));
     } catch (e) {
-      alert(`${f.name}: ${e.message}`);
+      showAlert(`${f.name}: ${e.message}`);
     }
   }
   const newModels = await Promise.all(added);
@@ -683,10 +683,10 @@ function updateExportInfo() {
     `\nIn ChituBox, if the plate gets re-centred on import, open <b>Move</b> and set:\n<b>X = ${cx.toFixed(2)}  Y = ${cy.toFixed(2)}</b> mm\n` +
     `(group size ${(b.max.x - b.min.x).toFixed(1)} × ${(b.max.y - b.min.y).toFixed(1)} mm)`;
 }
-function exportSTL() {
+async function exportSTL() {
   const list = exportable();
-  if (!list.length) { alert('Nothing on the plate to export.'); return; }
-  if (list.some((m) => m.bad) && !confirm('Some models are red (overlap, edge or dead zone). Export anyway?')) return;
+  if (!list.length) { showAlert('Nothing on the plate to export.'); return; }
+  if (list.some((m) => m.bad) && !(await askConfirm('Some models are red (overlapping, over the plate edge or on a dead zone).', { title: 'Export anyway?', ok: 'Export' }))) return;
   const parts = list.flatMap((m) => { m.mesh.updateMatrixWorld(true); const p = [{ pos: m.pos, matrix: m.mesh.matrixWorld }]; if (m.supMesh) p.push({ pos: m.supMesh.geometry.attributes.position.array, matrix: m.supMesh.matrixWorld }); return p; });
   const buf = buildBinarySTL(parts);
   const d = new Date(), p = (n) => String(n).padStart(2, '0');
@@ -861,7 +861,7 @@ function copySel(cutToo) {
 }
 async function paste() {
   if (!clip.length) return;
-  if (builds[active]?.expo) { alert('This tab is an exposure test. Paste into a build tab.'); return; }
+  if (builds[active]?.expo) { showAlert('This tab is an exposure test. Paste into a build tab.'); return; }
   pushUndo();
   selected.clear();
   const out = [];
@@ -982,17 +982,17 @@ for (const key of ['autoFlat', 'autoArrange']) {
 }
 $('btnAdd').onclick = () => $('fileInput').click();
 $('fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
-$('btnClear').onclick = () => { if (models.length && confirm('Remove all models? (Ctrl+Z brings them back)')) { pushUndo(); removeModels([...models]); } };
+$('btnClear').onclick = async () => { if (models.length && (await askConfirm('Every model on this plate is removed. Ctrl+Z brings them back.', { title: 'Remove all models?', ok: 'Remove all', danger: true }))) { pushUndo(); removeModels([...models]); } };
 $('btnArrange').onclick = () => { if (!arranging && models.length) pushUndo(); arrange(0); };
 $('btnOptimize').onclick = () => { if (!arranging && models.length) pushUndo(); arrange(15000); };
 $('btnDead').onclick = toggleDead;
-$('btnDeadClear').onclick = () => { if (dead.length && confirm('Clear all dead zones for this printer?')) { deadPush(); dead = []; deadCommit(); } };
+$('btnDeadClear').onclick = async () => { if (dead.length && (await askConfirm('All dead zones saved for this printer are removed. Undo brings them back.', { title: 'Clear all dead zones?', ok: 'Clear all', danger: true }))) { deadPush(); dead = []; deadCommit(); } };
 $('btnExport').onclick = exportSTL;
 
 // ---- flatten base (cut) ----
 bindNum('cutH', 'cutH');
 function setCut(list, h) {
-  if (!list.length) { alert('No models to cut. Select models, or use "Cut all".'); return; }
+  if (!list.length) { showAlert('No models to cut. Select models, or use "Cut all".'); return; }
   for (const m of list) {
     m.cut = Math.max(0, Math.min(h, m.h - 0.5));
     if (m.sup && m.cut > 0) m.sup = m.sup.filter((p) => p.z >= m.cut + 0.05);
@@ -1064,7 +1064,7 @@ bindNum('tiltDeg', 'tiltDeg');
 $('btnTilt').onclick = async () => {
   const list = selected.size ? [...selected] : models.filter((m) => !m.off);
   if (!list.length) return;
-  if (list.some((m) => m.sup?.length || m.cut > 0) && !confirm('Tilting removes the cut and supports of these models. Continue?')) return;
+  if (list.some((m) => m.sup?.length || m.cut > 0) && !(await askConfirm('Tilting removes the cut and supports of these models.', { title: 'Tilt models?', ok: 'Tilt' }))) return;
   pushUndo();
   const a = (-S.tiltDeg * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
   for (const m of list) await reshape(m, (p) => { for (let i = 0; i < p.length; i += 3) { const y = p[i + 1], z = p[i + 2]; p[i + 1] = y * c - z * sn; p[i + 2] = y * sn + z * c; } });
@@ -1565,10 +1565,10 @@ function newBuild() {
   applyBuild(builds.length - 1);
   saveBuild(b); saveOrder();
 }
-function closeBuild(i) {
+async function closeBuild(i) {
   const b = builds[i];
   const list = i === active ? models : b.models;
-  if (list.length && !confirm(`Close "${b.name}"? Its ${list.length} model(s) will be removed.`)) return;
+  if (list.length && !(await askConfirm(`Its ${list.length} model(s) will be removed.`, { title: `Close "${b.name}"?`, ok: 'Close tab', danger: true }))) return;
   if (i === active) stashActive();
   for (const m of b.models) { m.mesh.geometry.dispose(); m.mesh.material.dispose(); if (m.supMesh) m.supMesh.geometry.dispose(); fire({ type: 'remove', id: m.id }); store.delGeom(m.uid); if (i === active) modelGroup.remove(m.mesh); }
   b.models = [];

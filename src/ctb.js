@@ -6,6 +6,52 @@ const DISCLAIMER = 'Layout and record format for the ctb and cbddlp file types a
 const RESERVED_V4 = 380;
 
 // ---------- layer RLE ----------
+// Mirror an RLE layer image (w x h, row-major): axis 'x' reverses each row (left <-> right),
+// axis 'y' reverses the row order (front <-> back). Works on runs, so empty rows cost nothing.
+export function flipRowsRLE(rle, w, h) { return mirrorRLE(rle, w, h, 'y'); }
+export function mirrorRLE(rle, w, h, axis) {
+  const rows = new Array(h);
+  let row = 0, col = 0, i = 0;
+  const add = (color, n) => {
+    while (n > 0 && row < h) {
+      const take = Math.min(n, w - col);
+      if (color) (rows[row] || (rows[row] = [])).push(col, take, color);
+      col += take; n -= take;
+      if (col === w) { col = 0; row++; }
+    }
+  };
+  while (i < rle.length) {
+    const b = rle[i++];
+    if (!(b & 0x80)) { add(b, 1); continue; }
+    const color = b & 0x7f;
+    const c = rle[i++];
+    let n;
+    if (!(c & 0x80)) n = c;
+    else if ((c & 0xc0) === 0x80) n = ((c & 0x3f) << 8) | rle[i++];
+    else if ((c & 0xe0) === 0xc0) { n = ((c & 0x1f) << 16) | (rle[i] << 8) | rle[i + 1]; i += 2; }
+    else { n = ((c & 0x0f) * 16777216) + (rle[i] << 16) + (rle[i + 1] << 8) + rle[i + 2]; i += 3; }
+    add(color, n);
+  }
+  const enc = new RleEncoder(Math.max(1024, rle.length + 64));
+  for (let q = 0; q < h; q++) {
+    const r = axis === 'y' ? h - 1 - q : q;
+    let segs = rows[r];
+    if (!segs) { enc.push(0, w); continue; }
+    if (axis === 'x') { // mirror the runs of this row
+      const m = [];
+      for (let k = segs.length - 3; k >= 0; k -= 3) m.push(w - segs[k] - segs[k + 1], segs[k + 1], segs[k + 2]);
+      segs = m;
+    }
+    let x = 0;
+    for (let k = 0; k < segs.length; k += 3) {
+      if (segs[k] > x) enc.push(0, segs[k] - x);
+      enc.push(segs[k + 2], segs[k + 1]);
+      x = segs[k] + segs[k + 1];
+    }
+    if (x < w) enc.push(0, w - x);
+  }
+  return enc.finish();
+}
 // Streaming encoder: push(grey7, count) in image order; call finish() to get bytes.
 export class RleEncoder {
   constructor(cap = 1 << 16) { this.buf = new Uint8Array(cap); this.n = 0; this.color = 0x7f; this.stride = 0; this.lit = 0; }
@@ -177,7 +223,12 @@ export function buildCTB(p) {
   const defs = [];
   for (let i = 0; i < nL; i++) {
     const L = p.layers[i];
-    const rle = cryptLayer(key, i, key ? L.rle.slice() : L.rle); // copy: the plain layers are still used for the layer preview
+    // The printer cures the plate upside down, so the LCD needs the plate seen from below: each row
+    // is mirrored left-right compared with our top-down slices. Checked with test prints on a Mighty Revo:
+    // no flip printed mirrored; a front-back flip printed the right shape but turned 180 degrees on the
+    // plate; left-right gives the right shape in the right place.
+    const img = p.mirror === false ? L.rle.slice() : mirrorRLE(L.rle, p.resX, p.resY, 'x');
+    const rle = cryptLayer(key, i, img); // own copy: the plain layers are still used for the layer preview
     const addr = dataOff + 84;
     defs.push({ L, rle, addr });
     dataOff = addr + rle.length;

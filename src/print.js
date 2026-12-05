@@ -4,7 +4,7 @@ import { sliceModels } from './slicer.js';
 import { buildCTB } from './ctb.js';
 import { parseChituCfg, parseChituCfgx, parseCtb, fromUVtoolsProps } from './importers.js';
 import { buildExposureTest, drawPlan } from './exposure.js';
-import { askText } from './ask.js';
+import { askText, askConfirm, showAlert } from './ask.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -203,11 +203,11 @@ async function slice() {
   if (ctx.expo && ctx.expo()) return generateExpo(ctx.expo());
   if (slicing) { cancel = true; return; }
   const meshes = ctx.meshes();
-  if (!meshes.length) { alert('Nothing on the plate to slice.'); return; }
-  if (ctx.hasBad() && !confirm('Some models are red (overlap, plate edge or dead zone). Slice anyway?')) return;
+  if (!meshes.length) { showAlert('Nothing on the plate to slice.'); return; }
+  if (ctx.hasBad() && !(await askConfirm('Some models are red (overlapping, over the plate edge or on a dead zone).', { title: 'Slice anyway?', ok: 'Slice' }))) return;
   const m = ctx.machine();
   const tall = ctx.summary().maxH;
-  if (tall > m.h && !confirm(`The tallest model is ${tall.toFixed(1)} mm but the printer's build height is ${m.h} mm. Slice anyway?`)) return;
+  if (tall > m.h && !(await askConfirm(`The tallest model is ${tall.toFixed(1)} mm but the printer's build height is ${m.h} mm.`, { title: 'Too tall for this printer', ok: 'Slice anyway' }))) return;
   const r = currentResin();
   slicing = true; cancel = false;
   $('btnSlice').textContent = 'Cancel slicing';
@@ -276,7 +276,7 @@ async function saveCtb() {
     } catch (e) { note = e.message; }
     $('btnSaveCtb').textContent = old; $('btnSaveCtb').disabled = false;
   } else note = 'no UVtools';
-  if (note) alert(`Saved as plain CTB (${note}). Newer printers such as the Phrozen Revo only accept encrypted CTB: open ArchNest from the installed app and install UVtools (free) to get it.`);
+  if (note) showAlert(`Saved as plain CTB (${note}). Newer printers such as the Phrozen Revo only accept encrypted CTB: open ArchNest from the installed app and install UVtools (free) to get it.`);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = last.name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
@@ -419,27 +419,27 @@ async function pollPrinters() {
   pollTimer = setTimeout(pollPrinters, document.hidden ? 60000 : 15000);
 }
 
-function forgetPrinter() {
+async function forgetPrinter() {
   const i = +$('sendPrinter').value;
-  if (!netPrinters[i] || !confirm(`Remove ${netPrinters[i].name} from this list?`)) return;
+  if (!netPrinters[i] || !(await askConfirm('It can be found again with Find printers.', { title: `Remove ${netPrinters[i].name} from the list?`, ok: 'Remove' }))) return;
   netPrinters.splice(i, 1); saveNet(); renderNetList();
 }
 async function doSend() {
   const p = netPrinters[+$('sendPrinter').value];
   if (!p || !last) return;
-  if (p.resX && (p.resX !== last.resX || p.resY !== last.resY)) { alert(`This file was sliced for ${last.resX}×${last.resY} but ${p.name} is ${p.resX}×${p.resY}. Pick the matching printer in the Printer box and slice again.`); return; }
+  if (p.resX && (p.resX !== last.resX || p.resY !== last.resY)) { showAlert(`This file was sliced for ${last.resX}×${last.resY} but ${p.name} is ${p.resX}×${p.resY}. Pick the matching printer in the Printer box and slice again.`); return; }
   let fmt = sendFormat(p);
   if (fmt !== 'ctb' && !(await getCaps()).uvtools) {
     if (fmt === 'ctbenc') {
-      if (!confirm(`${p.name} most likely needs encrypted CTB files (plain CTB shows greyed out on the printer). ArchNest makes them with UVtools, which is not installed.
+      if (!(await askConfirm(`${p.name} most likely needs encrypted CTB files (plain CTB shows greyed out on the printer). ArchNest makes them with UVtools, which is not installed.
 
-Send plain CTB anyway?`)) return;
+Send plain CTB anyway?`, { title: 'UVtools not installed', ok: 'Send plain CTB' }))) return;
       fmt = 'ctb';
-    } else { alert(`${p.name} only accepts .${fmt} files. Install UVtools (free) so the app can convert the file, then try again.`); return; }
+    } else { showAlert(`${p.name} only accepts .${fmt} files. Install UVtools (free) so the app can convert the file, then try again.`); return; }
   }
   let name = ($('sendName').value.trim() || last.name).replace(/\.[^.]+$/, '') + '.' + (fmt === 'ctbenc' ? 'ctb' : fmt);
   const start = $('sendStart').checked;
-  if (start && !confirm(`Upload and START printing "${name}" on ${p.name} now?\n\nMake sure the vat has resin and the build plate is clean.`)) return;
+  if (start && !(await askConfirm(`"${name}" is uploaded to ${p.name} and the print starts right away.\n\nMake sure the vat has resin and the build plate is clean.`, { title: 'Start printing now?', ok: 'Upload and start' }))) return;
   $('btnDoSend').disabled = true;
   const log = (t) => { $('sendLog').textContent = t; };
   try {
@@ -502,7 +502,7 @@ async function importFile(file) {
   const old = $('sliceInfo').innerHTML;
   $('sliceInfo').textContent = `Reading ${file.name}…`;
   try { results = await readSettingsFile(file); }
-  catch (e) { $('sliceInfo').innerHTML = old; alert(`Could not import ${file.name}:\n${e.message}`); return; }
+  catch (e) { $('sliceInfo').innerHTML = old; showAlert(`Could not import ${file.name}:\n${e.message}`); return; }
   $('sliceInfo').innerHTML = old;
   for (const r of results) {
     const p = { ...DEFAULT_RESIN, ...r.profile };
@@ -553,9 +553,9 @@ export function initPrint(c) {
   };
   $('btnResinImport').onclick = () => $('resinFile').click();
   $('resinFile').onchange = async (e) => { const files = [...e.target.files]; e.target.value = ''; for (const f of files) await importFile(f); };
-  $('btnResinDel').onclick = () => {
-    if (resins.length < 2) { alert('Keep at least one profile.'); return; }
-    if (!confirm(`Delete profile "${resins[resinIdx].name}"?`)) return;
+  $('btnResinDel').onclick = async () => {
+    if (resins.length < 2) { showAlert('Keep at least one profile.'); return; }
+    if (!(await askConfirm('This resin profile is deleted for good.', { title: `Delete "${resins[resinIdx].name}"?`, ok: 'Delete', danger: true }))) return;
     resins.splice(resinIdx, 1); resinIdx = 0; saveResins(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate();
   };
   $('btnResinReset').onclick = () => { const n = $('rf_name').value; resins[resinIdx] = { ...structuredClone(DEFAULT_RESIN), name: n }; openResinPage(); };
@@ -629,11 +629,11 @@ function initExposure() {
   for (const id of ['ex_start', 'ex_step', 'ex_count', 'ex_height']) $(id).oninput = readExpo;
   $('ex_test').onchange = openExpo;
   $('btnExpoMake').onclick = makeExpo;
-  $('btnExpoApply').onclick = () => {
+  $('btnExpoApply').onclick = async () => {
     const t = parseFloat($('ex_best').value); if (!t) return;
     const bottom = $('ex_test').value === 'bottom';
     const r = resins[resinIdx];
-    if (!confirm(`Set ${bottom ? 'bottom exposure' : 'exposure'} of "${r.name}" to ${t} s?`)) return;
+    if (!(await askConfirm(`Set ${bottom ? 'bottom exposure' : 'exposure'} of "${r.name}" to ${t} s?`, { title: 'Save to resin profile', ok: 'Save' }))) return;
     r[bottom ? 'bottomExposure' : 'exposure'] = t; saveResins(); invalidate();
     $('ex_info').textContent = `Saved: ${r.name} now uses ${t} s.`;
   };
