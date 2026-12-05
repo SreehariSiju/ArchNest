@@ -48,3 +48,29 @@ export function askConfirm(message, opts = {}) {
   });
 }
 export const showAlert = (message, opts = {}) => askConfirm(message, { ...opts, alert: true });
+
+// Send feedback: three choices, each opens the matching GitHub issue form in the browser.
+// Only the app version goes into the link, nothing about the user or their models.
+const REPO = 'https://github.com/SreehariSiju/ArchNest';
+export function openFeedback(version) {
+  const m = document.createElement('div');
+  m.className = 'modal show';
+  m.innerHTML = `<div class="dialog askDlg fbDlg"><header><h3>Send feedback</h3><button class="close" data-a="no" title="Close">✕</button></header>
+    <div class="form askMsg">
+      <p>Thanks for trying ArchNest! Pick one. It opens a short form on GitHub in your browser.</p>
+      <button class="fbOpt" data-t="feedback.yml"><b>Share your experience</b><span>How it went, what you print, what you like or miss.</span></button>
+      <button class="fbOpt" data-t="bug.yml"><b>Report a problem</b><span>Something broke, looked wrong or printed wrong.</span></button>
+      <button class="fbOpt" data-t="feature.yml"><b>Suggest a feature</b><span>Something that would save you time.</span></button>
+      <p class="fbNote">The form needs a free GitHub account. Please don't attach patient files or names: a screenshot or photo of the print is enough.</p>
+    </div></div>`;
+  const done = () => { m.remove(); document.removeEventListener('keydown', key, true); };
+  const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
+  m.onclick = (e) => {
+    const b = e.target.closest('.fbOpt');
+    if (b) { window.open(`${REPO}/issues/new?template=${b.dataset.t}&version=${encodeURIComponent(version)}`, '_blank'); done(); return; }
+    if (e.target.dataset?.a === 'no' || e.target === m) done();
+  };
+  document.addEventListener('keydown', key, true);
+  document.body.appendChild(m);
+  setTimeout(() => m.querySelector('.fbOpt').focus(), 0);
+}

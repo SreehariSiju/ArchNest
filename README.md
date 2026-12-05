@@ -38,11 +38,36 @@ ArchNest takes your dental STL files and turns them into a ready-to-print plate 
 
 New in this version: see [What's new](#whats-new) or the full [CHANGELOG](CHANGELOG.md).
 
+## Everything automatic
+
+Drop in your STL files and ArchNest does the routine work for you. Each step can be checked or changed by hand.
+
+| When | ArchNest automatically… |
+| --- | --- |
+| **You import** | **repairs** each model (broken triangles, wrong-way faces, holes, inside-out parts) · **lays it flat** on its largest flat face · **finds hollow models** and keeps them hollow · **checks the base**: if it isn't flat, suggests the exact **cut height** and cuts on your OK · **arranges** the plate |
+| **You click Arrange** | **nests** the arches into each other's curves, avoiding LCD dead zones · *Squeeze more* tries layouts for 15 s to fit extra arches |
+| **You add supports** | places **supports** under every overhang and floating island, with dental presets, tree supports and rafts |
+| **You hollow** | hollows with the wall you set and **offers vent holes**, placed at the base, far apart and **clear of the teeth** |
+| **You arrange or move** | **checks collisions** all the time: models that touch, hang over the edge or sit on a dead zone turn red |
+| **You slice** | slices on the graphics card in seconds · **checks every layer** for parts that would print in mid-air · works out print time, resin, weight and cost |
+| **You send** | **finds printers** on your network · converts to the printer's format · uploads and can **start the print** |
+
+## Feedback
+
+ArchNest is built in a dental lab and grows from real use. Tell us how it works for you:
+
+- In the app, click **Feedback** (top left) and pick *Share your experience*, *Report a problem* or *Suggest a feature*.
+- Or open an [issue on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose).
+
+Please don't upload patient files or names. A screenshot or a photo of the print is enough.
+
 ---
 
 ## Contents
 
 - [At a glance](#at-a-glance)
+- [Everything automatic](#everything-automatic)
+- [Feedback](#feedback)
 - [What's new](#whats-new)
 - [Why ArchNest](#why-archnest)
 - [Download and install](#download-and-install)
@@ -67,6 +92,9 @@ New in this version: see [What's new](#whats-new) or the full [CHANGELOG](CHANGE
 ---
 
 ## What's new
+
+**1.0.10**
+- **Feedback** button in the app: share your experience, report a problem or suggest a feature in a few clicks.
 
 **1.0.9**
 - Vent holes now look like real holes in the 3D view: you look into a dark opening in the model, instead of a coloured marker.

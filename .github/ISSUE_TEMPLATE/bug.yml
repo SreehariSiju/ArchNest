@@ -1,0 +1,59 @@
+name: Report a problem
+description: Something broke, looked wrong or printed wrong.
+title: "[Problem] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Sorry about that! The more detail, the faster it gets fixed.
+        **Please don't upload patient files or names.** If a model is needed, we'll ask for a test file instead.
+  - type: input
+    id: version
+    attributes:
+      label: ArchNest version
+      description: Filled in for you when you open this form from the app.
+      placeholder: "1.0.10"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: printer
+    attributes:
+      label: Printer
+      placeholder: "Phrozen Sonic Mighty Revo 16K"
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Importing models
+        - Arrange
+        - Supports
+        - Cut / flat base
+        - Hollow / vent holes
+        - Slicing
+        - Sending to the printer
+        - The printed part
+        - Something else
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: shots
+    attributes:
+      label: Screenshots or print photos (optional)
+      description: Drag images here. No patient names or files.

@@ -2,6 +2,10 @@
 
 A resin slicer built for dental labs: **arrange** arches tightly, **repair** models on import, add **supports**, **hollow** with vent holes, **slice** straight to `.ctb`, and **send** to the printer over WiFi.
 
+## Tell us what you think
+
+Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
+
 ## New since 1.0.3
 
 **Vent holes for hollow models (1.0.7 – 1.0.9)**

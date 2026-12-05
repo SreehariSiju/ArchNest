@@ -1,0 +1,27 @@
+name: Suggest a feature
+description: Something that would save you time or resin.
+title: "[Idea] "
+labels: ["idea"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: ArchNest version
+      description: Filled in for you when you open this form from the app.
+      placeholder: "1.0.10"
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like ArchNest to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: How do you do it today?
+      description: Which program or workaround, and what is slow or painful about it.
+  - type: textarea
+    id: shots
+    attributes:
+      label: Screenshots or examples (optional)
+      description: No patient names or files.

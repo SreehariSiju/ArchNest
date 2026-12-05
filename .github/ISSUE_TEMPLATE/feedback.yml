@@ -1,0 +1,59 @@
+name: Share your experience
+description: Tell us how ArchNest works in your lab. Good or bad, every comment helps.
+title: "[Feedback] "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying ArchNest! A few short questions. Skip any you like.
+        **Please don't upload patient files or names.** A screenshot or a photo of the print is perfect.
+  - type: input
+    id: version
+    attributes:
+      label: ArchNest version
+      description: Filled in for you when you open this form from the app.
+      placeholder: "1.0.10"
+  - type: input
+    id: printer
+    attributes:
+      label: Printer
+      placeholder: "Phrozen Sonic Mighty Revo 16K"
+  - type: dropdown
+    id: models
+    attributes:
+      label: What do you print with it?
+      multiple: true
+      options:
+        - Study / working models
+        - Aligner models
+        - Hollow shells
+        - Models on supports
+        - Other
+  - type: input
+    id: perplate
+    attributes:
+      label: Arches per plate
+      description: How many fit with ArchNest, and with the slicer you used before (if you know).
+      placeholder: "ArchNest 14, ChituBox 10"
+  - type: textarea
+    id: liked
+    attributes:
+      label: What works well?
+  - type: textarea
+    id: missing
+    attributes:
+      label: What is annoying, slow or missing?
+  - type: dropdown
+    id: again
+    attributes:
+      label: Would you keep using it?
+      options:
+        - "Yes"
+        - Maybe, if something changes (tell us above)
+        - "No"
+  - type: textarea
+    id: photos
+    attributes:
+      label: Screenshots or print photos (optional)
+      description: Drag images here. No patient names or files.

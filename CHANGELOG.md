@@ -2,6 +2,10 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.10
+- **Feedback** button (top left): opens a short GitHub form to share your experience, report a problem or suggest a feature. Only the app version is filled in; nothing about your models is sent.
+- README: "Everything automatic" overview and a Feedback section.
+
 ## 1.0.9
 - Vent holes now look like real holes in the 3D view: you look into a dark opening in the model, instead of a coloured marker.
 - README: new "At a glance" overview, "What's new" and this changelog.

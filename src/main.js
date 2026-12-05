@@ -5,7 +5,7 @@ import { layFlat, flip, recenter, repairMesh, baseFlatness } from './geom.js';
 import { request, fire } from './client.js';
 import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice } from './print.js';
 import * as store from './store.js';
-import { askText, askConfirm, showAlert } from './ask.js';
+import { askText, askConfirm, showAlert, openFeedback } from './ask.js';
 import { readZip } from './zip.js';
 import { buildExpoPreview, disposeGroup } from './expoPreview.js';
 import { SUPPORT_DEFAULTS, autoSupportPoints, supportGeometry, liftFor, tipBase } from './supports.js';
@@ -1621,6 +1621,7 @@ function setTheme(t) {
   buildPlate(); buildDead();
 }
 $('btnTheme').onclick = () => setTheme(theme === 'light' ? 'dark' : 'light');
+$('btnFeedback').onclick = () => openFeedback(__APP_VERSION__); // eslint-disable-line no-undef (set by vite)
 setTheme(theme);
 resize();
 resetCamera();
