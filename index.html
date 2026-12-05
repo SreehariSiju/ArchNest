@@ -86,13 +86,21 @@
       </div>
 
       <div id="pDead" class="panel" hidden><div class="panelHead">Dead zones (damaged LCD spots) <button class="close" title="Close">✕</button></div>
+      <div class="note-sm" id="deadFor"></div>
+      <button id="btnDead" class="wide">Mark dead zones</button>
+      <div class="seg" id="deadTools">
+        <button data-dt="spot" title="Click to drop a round spot. Click a spot again to remove it.">● Spot</button>
+        <button data-dt="brush" title="Click and drag to paint along a damaged line or streak">✎ Brush</button>
+        <button data-dt="rect" title="Click and drag to mark a rectangle">▭ Box</button>
+        <button data-dt="erase" title="Click or drag over zones to remove them">⌫ Eraser</button>
+      </div>
+      <div class="frow"><span id="deadRLabel">Spot radius</span><span><input id="deadR" type="number" step="0.5" min="0.5" /> mm</span></div>
       <div class="btns">
-        <button id="btnDead">Mark dead zones</button>
-        <label>Radius (mm) <input id="deadR" type="number" step="0.5" min="0.5" /></label>
+        <button id="btnDeadUndo" title="Undo the last change (Ctrl+Z)">↶ Undo</button>
+        <button id="btnDeadClear" class="ghost">Clear all</button>
       </div>
       <ul id="deadList"></ul>
-      <button id="btnDeadClear" class="ghost">Clear dead zones</button>
-      <div class="note-sm">Mark spots where the LCD is damaged. Arrange keeps models off them, and models on one turn red.</div>
+      <div class="note-sm">Mark spots where the LCD is damaged. Arrange keeps models off them, and models on one turn red. While marking, right-drag pans and the wheel zooms.</div>
       </div>
       <div id="pCut" class="panel" hidden>
         <div class="panelHead">Flatten base <button class="close" title="Close">✕</button></div>
@@ -197,7 +205,7 @@
         <button id="btnClear" class="ghost">Remove all</button>
       </div>
       <div class="card">
-        <div class="cardHead">Summary <span id="sumKind" class="hint"></span></div>
+        <div class="cardHead">Summary <span id="sumKind" class="hint"></span><button id="btnSumRefresh" class="sumRefresh" title="Refresh print time and resin use (after changing the resin)">↻</button></div>
         <div id="summary" class="kv"></div>
       </div>
       <div class="actions">
@@ -208,6 +216,10 @@
           <button id="btnSaveCtb" disabled>Save .ctb</button>
           <button id="btnSend" class="primary" disabled>Send to printer…</button>
         </div>
+      </div>
+      <div class="card" id="printersCard" hidden>
+        <div class="cardHead">Printers <span class="hint">live</span></div>
+        <div id="printerStatus"></div>
       </div>
     </aside>
   </div>

@@ -244,11 +244,13 @@ async function slice() {
     const nModels = ctx.summary().count;
     const name = `plate_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}_${nModels}pcs.ctb`;
     const h = Math.floor(printTime / 3600), mi = Math.round((printTime % 3600) / 60);
-    last = { blob, name, resX: m.resX, resY: m.resY,
+    last = { blob, name, resX: m.resX, resY: m.resY, resin: structuredClone(r),
       preview: { rles: res.layers.map((L) => L.rle), win: res.win, layerHeight: r.layerHeight, resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d },
       stats: { printTime, volumeMl: res.volumeMl, grams, layers: layers.length, heightMm: layers.length * r.layerHeight, models: nModels } };
     $('sliceInfo').innerHTML = `✅ Sliced in ${((performance.now() - t0) / 1000).toFixed(0)} s (${h} h ${mi} min print)${res.holes ? `, ${res.holes} drain hole(s)` : ''}. <span class="dim">${m.name} · ${r.name}</span>`;
     $('btnSaveCtb').disabled = false; $('btnSend').disabled = false;
+    // resin picked or edited while slicing: this file has the old settings
+    if (JSON.stringify(currentResin()) !== JSON.stringify(r)) invalidate();
     updateSummary();
     ctx.sliced && ctx.sliced();
   } catch (e) {
@@ -347,7 +349,7 @@ async function discoverPrinters() {
   const list = await (await fetch('/api/discover')).json();
   const seen = new Set(list.map(mergePrinter));
   netPrinters.forEach((p) => (p.online = seen.has(p)));
-  saveNet(); renderNetList();
+  saveNet(); renderNetList(); pollPrinters();
   $('sendLog').textContent = list.length ? `Found ${list.length} printer(s).` :
     'No printers answered. Check they are on and on the same Wi-Fi/LAN, or use "Add by IP" (some routers block broadcasts).';
 }
@@ -363,6 +365,60 @@ async function addByIp() {
   saveNet(); renderNetList(); $('sendPrinter').value = String(netPrinters.indexOf(p));
   $('sendLog').textContent = `Added ${p.name}.`;
 }
+// ---------------- live printer status ----------------
+// SDCP printers (Phrozen, Elegoo and other newer ChiTu boards) report the running job: file,
+// layer, elapsed and estimated total time (ms). Old ChiTu WiFi printers only report bytes read,
+// so they are not shown.
+const JOB_STATE = { 0: 'Idle', 1: 'Homing', 2: 'Printing', 3: 'Printing', 4: 'Printing', 5: 'Pausing…', 6: 'Paused', 7: 'Stopping…', 8: 'Stopped', 9: 'Finished', 10: 'Checking file…' };
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmtLeft = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+async function printerState(p) {
+  try {
+    const r = await fetch(`/api/status?ip=${encodeURIComponent(p.ip)}&id=${encodeURIComponent(p.id)}&mb=${encodeURIComponent(p.mb)}`);
+    if (!r.ok) return { p, off: true };
+    const j = await r.json();
+    return { p, st: j.status };
+  } catch { return { p, off: true }; }
+}
+function printerRow({ p, st, off }) {
+  const name = esc(p.name.split(' – ')[0] || p.name);
+  if (off || !st) return `<div class="pst off"><div class="pstTop"><b>${name}</b><span>offline</span></div></div>`;
+  const cur = st.CurrentStatus || [], pi = st.PrintInfo || {};
+  const busy = cur.includes(1) || [1, 2, 3, 4, 5, 6, 7, 10].includes(pi.Status);
+  if (!busy) {
+    const done = pi.Status === 9 && pi.Filename;
+    return `<div class="pst"><div class="pstTop"><b>${name}</b><span class="${done ? 'ok' : 'dim'}">${done ? 'Finished' : cur.includes(2) ? 'Receiving file…' : 'Idle'}</span></div>` +
+      (done ? `<div class="pstFile">${esc(pi.Filename)}</div>` : '') + '</div>';
+  }
+  const L = pi.CurrentLayer || 0, T = pi.TotalLayer || 0, pct = T ? Math.min(100, (L / T) * 100) : 0;
+  // time left: the printer's own estimate while it holds, else extrapolate from the layer rate
+  let left = (pi.TotalTicks || 0) - (pi.CurrentTicks || 0);
+  if (!(left > 0) && L > 0 && T > L) left = (pi.CurrentTicks / L) * (T - L);
+  const paused = pi.Status === 6 || pi.Status === 5;
+  const eta = T && L >= T ? 'raising the plate' : left > 0 && !paused ? `${fmtLeft(left)} left · done ${clock(Date.now() + left)}` : paused ? 'paused' : 'almost done';
+  return `<div class="pst"><div class="pstTop"><b>${name}</b><span>${T && L >= T ? 'Finishing…' : JOB_STATE[pi.Status] || 'Printing'}</span></div>` +
+    `<div class="pstFile" title="${esc(pi.Filename || '')}">${esc(pi.Filename || '')}</div>` +
+    `<div class="bar"><div style="width:${pct.toFixed(1)}%"></div></div>` +
+    `<div class="pstInfo"><span>${Math.round(pct)}% · layer ${L}/${T}</span><span>${eta}</span></div></div>`;
+}
+let pollTimer = 0, lastScan = 0;
+async function pollPrinters() {
+  clearTimeout(pollTimer);
+  // look for printers on the network by itself: at start, then every 5 minutes (new / moved printers)
+  if (Date.now() - lastScan > 300000 && (await checkHelper())) {
+    lastScan = Date.now();
+    try { (await (await fetch('/api/discover')).json()).forEach(mergePrinter); saveNet(); } catch {}
+  }
+  const list = netPrinters.filter((p) => p.proto !== 'legacy' && p.ip && p.id && p.mb);
+  if (list.length && (await checkHelper())) {
+    const rows = await Promise.all(list.map(printerState));
+    $('printerStatus').innerHTML = rows.map(printerRow).join('');
+    $('printersCard').hidden = false;
+  } else $('printersCard').hidden = true;
+  pollTimer = setTimeout(pollPrinters, document.hidden ? 60000 : 15000);
+}
+
 function forgetPrinter() {
   const i = +$('sendPrinter').value;
   if (!netPrinters[i] || !confirm(`Remove ${netPrinters[i].name} from this list?`)) return;
@@ -389,7 +445,7 @@ Send plain CTB anyway?`)) return;
   try {
     const qs = new URLSearchParams({ ip: p.ip, id: p.id || '', mb: p.mb || '', proto: p.proto || 'sdcp', fmt, name, start: start ? '1' : '0' });
     const res = await fetch('/api/send?' + qs, { method: 'POST', body: last.blob });
-    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '', up0 = null;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -397,7 +453,13 @@ Send plain CTB anyway?`)) return;
       let k;
       while ((k = buf.indexOf('\n')) >= 0) {
         const m = JSON.parse(buf.slice(0, k)); buf = buf.slice(k + 1);
-        if (m.step === 'upload') { $('sendBar').style.width = `${(100 * m.done) / m.total}%`; log(`Uploading… ${(m.done / 1048576).toFixed(1)} / ${(m.total / 1048576).toFixed(1)} MB`); }
+        if (m.step === 'upload') {
+          if (!up0) up0 = { t: performance.now(), b: m.done };
+          const secs = (performance.now() - up0.t) / 1000, rate = secs > 0.5 ? (m.done - up0.b) / secs : 0;
+          const eta = rate ? Math.round((m.total - m.done) / rate) : 0;
+          $('sendBar').style.width = `${(100 * m.done) / m.total}%`;
+          log(`Uploading… ${(m.done / 1048576).toFixed(1)} / ${(m.total / 1048576).toFixed(1)} MB` + (rate ? ` · ${(rate / 1024).toFixed(0)} KB/s · ${eta >= 60 ? Math.floor(eta / 60) + ' min ' : ''}${eta % 60} s left` : ''));
+        }
         else if (m.step === 'error') log('❌ ' + m.msg);
         else if (m.step === 'done') log(start ? '✅ Uploaded and print started.' : `✅ Uploaded "${name}" to ${p.name}. Start it from the printer screen.`);
         else if (m.msg) log(m.msg);
@@ -461,9 +523,15 @@ async function importFile(file) {
 // ---------------- init ----------------
 export function initPrint(c) {
   ctx = c;
+  setTimeout(pollPrinters, 1500);
   renderResinSelect();
   $('resinSel').onchange = () => { resinIdx = +$('resinSel').value; saveResins(); invalidate(); ctx.changed && ctx.changed(); };
   $('btnResin').onclick = openResinPage;
+  // manual refresh of the right panel: re-reads the saved resin profiles too
+  $('btnSumRefresh').onclick = () => {
+    try { const saved = JSON.parse(localStorage.getItem('ta.resins')); if (Array.isArray(saved) && saved.length) { resins = saved; resinIdx = Math.min(resinIdx, resins.length - 1); renderResinSelect(); } } catch {}
+    if (last && JSON.stringify(currentResin()) !== JSON.stringify(last.resin || currentResin())) invalidate(); else updateSummary();
+  };
   $('btnResinSave').onclick = () => { resins[resinIdx] = readForm(); saveResins(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate(); };
   $('btnResinNew').onclick = () => {
     const v = readForm();

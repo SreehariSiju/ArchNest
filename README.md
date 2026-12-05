@@ -124,7 +124,7 @@ The right panel lists everything on the plate.
 - **Lay flat on import:** turns each model so its largest flat face is down.
 - **Auto-arrange after import:** runs Arrange as soon as files are added.
 - Each model has a status dot: **green** means fine, **red** means there's a problem (see [Collision checks](#collision-checks)). Click a name to select that model, or ✕ to remove it.
-- **Summary:** print time, resin volume, weight, cost, layer count, height and number of models. It shows an estimate before slicing and exact values after.
+- **Summary:** print time, resin volume, weight, cost, layer count, height and number of models. It shows an estimate before slicing and exact values after. Changing the resin updates it straight away; the ↻ button refreshes it by hand.
 
 ### Tool strip
 
@@ -172,10 +172,14 @@ Prints a set of small test cells in one job, each with a different exposure time
 <p align="center"><img src="docs/img/exposure.png" width="85%" alt="Resin exposure test window"></p>
 
 #### LCD dead (dead zones)
-Got a damaged spot on your LCD? Click **Mark dead zones**, then click those spots on the plate.
-- Each zone has its own radius.
+Got a damaged spot on your LCD? Click **Mark dead zones** and pick a tool:
+- **Spot**: click to drop a round spot with the radius you set. Click it again to remove it.
+- **Brush**: click and drag to paint along a damaged line or streak, at the width you set.
+- **Box**: click and drag to mark a rectangle.
+- **Eraser**: click or drag over zones to remove them.
+- **Undo** (or Ctrl+Z) takes back the last change. **Clear all** removes every zone.
+- Zones are saved per printer and come back every time you pick that printer.
 - **Arrange** keeps models off the zones, and any model sitting on one turns red.
-- **Clear dead zones** removes them all.
 
 ### Moving models by hand
 
@@ -209,6 +213,7 @@ Supports and rafts that stand on the build plate show **green**, so you can tell
 - **Send to printer…** uploads the file over your local network:
   - **Find printers** discovers printers on the network automatically, or use **Add by IP**.
   - Name the file, and optionally **start printing right after upload**.
+  - Shows upload speed and time left. A 25 MB plate uploads in about 25 seconds over WiFi.
   - Warns you if the selected printer's resolution doesn't match the slice.
   - Converts to the printer's own format (encrypted `.ctb`, `.goo` and so on) through UVtools when needed.
 

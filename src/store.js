@@ -32,3 +32,4 @@ export const getBuilds = () => tx('builds', 'readonly', (s) => s.getAll());
 export const putGeom = (uid, name, pos) => quiet(tx('geom', 'readwrite', (s) => s.put({ uid, name, pos })));
 export const delGeom = (uid) => quiet(tx('geom', 'readwrite', (s) => s.delete(uid)));
 export const getGeom = (uid) => tx('geom', 'readonly', (s) => s.get(uid));
+export const clearAll = () => quiet(Promise.all([tx('builds', 'readwrite', (s) => s.clear()), tx('geom', 'readwrite', (s) => s.clear())]));

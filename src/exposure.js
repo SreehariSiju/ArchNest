@@ -3,6 +3,7 @@
 // all cells get t1, then the cells that need more get (t2 - t1), and so on. This needs a
 // printer that honours per-layer settings (ChiTu boards with CTB v4+ do).
 import { RleEncoder, buildCTB } from './ctb.js';
+import { deadNearRect, drawDead2D } from './deadzones.js';
 
 export const CELL_W = 22, CELL_D = 14; // mm
 export const PILLARS = [0.3, 0.4, 0.5, 0.6, 0.8, 1.0];
@@ -55,10 +56,7 @@ export function placeCells(n, bedX, bedY, dead) {
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     const x = -((cols * (CELL_W + gap) - gap) / 2) + c * (CELL_W + gap);
     const yTop = (rows * (CELL_D + gap) - gap) / 2 - r * (CELL_D + gap);
-    const hitsDead = dead.some((z) => {
-      const nx = Math.max(x, Math.min(z.x, x + CELL_W)), ny = Math.max(yTop - CELL_D, Math.min(z.y, yTop));
-      return Math.hypot(nx - z.x, ny - z.y) <= z.r + 1;
-    });
+    const hitsDead = dead.some((z) => deadNearRect(z, x, yTop - CELL_D, x + CELL_W, yTop, 1));
     if (!hitsDead) slots.push({ x, yTop, r, c, dist: Math.hypot(x + CELL_W / 2, yTop - CELL_D / 2) });
   }
   if (slots.length < n) throw new Error(`Only ${slots.length} test cells fit on this plate (with dead zones avoided). Use fewer exposures.`);
@@ -191,7 +189,7 @@ export function drawPlan(canvas, M, times, dead) {
   const s = Math.min((W - 8) / M.w, (H - 8) / M.d), ox = W / 2, oy = H / 2;
   g.fillStyle = '#1b1c1f'; g.fillRect(ox - (M.w * s) / 2, oy - (M.d * s) / 2, M.w * s, M.d * s);
   g.strokeStyle = '#4a4d55'; g.strokeRect(ox - (M.w * s) / 2, oy - (M.d * s) / 2, M.w * s, M.d * s);
-  for (const z of dead || []) { g.fillStyle = 'rgba(224,82,82,.6)'; g.beginPath(); g.arc(ox + z.x * s, oy - z.y * s, z.r * s, 0, Math.PI * 2); g.fill(); }
+  for (const z of dead || []) { g.fillStyle = 'rgba(224,82,82,.6)'; drawDead2D(g, z, (x, y) => [ox + x * s, oy - y * s], s); }
   const sorted = [...times].sort((a, b) => a - b);
   const slots = placeCells(sorted.length, M.w, M.d, dead || []);
   slots.forEach((c, i) => {

@@ -104,27 +104,41 @@ async function getInfo(ip, id, mainboardId) {
 }
 
 // ---------- upload (HTTP multipart, 1 MB chunks) ----------
+// Each chunk goes as one ready-made body with a Content-Length. Node's fetch + FormData sends the
+// form with chunked transfer encoding, which the printer reads very slowly (~8.5 s per MB, measured
+// on a Mighty Revo); with a Content-Length only the first chunk is slow (the printer sets up the
+// file) and the rest take ~0.4 s each. Chunks bigger than 1 MB are refused.
+const upAgent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+function postChunk(ip, fields, name, part) {
+  const B = '----ArchNest' + crypto.randomBytes(12).toString('hex');
+  const NL = '\r\n';
+  const head = Object.entries(fields).map(([k, v]) => `--${B}${NL}Content-Disposition: form-data; name="${k}"${NL}${NL}${v}${NL}`).join('') +
+    `--${B}${NL}Content-Disposition: form-data; name="File"; filename="${name.replace(/"/g, '_')}"${NL}Content-Type: application/octet-stream${NL}${NL}`;
+  const body = Buffer.concat([Buffer.from(head), part, Buffer.from(`${NL}--${B}--${NL}`)]);
+  return new Promise((ok, fail) => {
+    const req = http.request({ host: ip, port: 3030, path: '/uploadFile/upload', method: 'POST', agent: upAgent, timeout: 120000,
+      headers: { 'Content-Type': `multipart/form-data; boundary=${B}`, 'Content-Length': body.length } }, (res) => {
+      let d = ''; res.setEncoding('utf8');
+      res.on('data', (c) => (d += c));
+      res.on('end', () => { let j = {}; try { j = JSON.parse(d); } catch {} ok({ ok: res.statusCode >= 200 && res.statusCode < 300, body: j }); });
+    });
+    req.on('timeout', () => req.destroy(new Error('timed out')));
+    req.on('error', fail);
+    req.end(body);
+  });
+}
 async function upload(ip, name, buf, onProgress) {
   const md5 = crypto.createHash('md5').update(buf).digest('hex');
   const uuid = crypto.randomUUID().replace(/-/g, '');
   for (let off = 0; off < buf.length; off += CHUNK) {
     const part = buf.subarray(off, Math.min(off + CHUNK, buf.length));
-    const fd = new FormData();
-    fd.append('S-File-MD5', md5);
-    fd.append('Check', '1');
-    fd.append('Offset', String(off));
-    fd.append('Uuid', uuid);
-    fd.append('TotalSize', String(buf.length));
-    fd.append('File', new Blob([part]), name);
-    let res, body;
+    const fields = { 'S-File-MD5': md5, Check: '1', Offset: String(off), Uuid: uuid, TotalSize: String(buf.length) };
+    let r;
     for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        res = await fetch(`http://${ip}:3030/uploadFile/upload`, { method: 'POST', body: fd });
-        body = await res.json().catch(() => ({}));
-        break;
-      } catch (e) { if (attempt === 2) throw new Error(`Upload failed: ${e.message}`); }
+      try { r = await postChunk(ip, fields, name, part); break; }
+      catch (e) { if (attempt === 2) throw new Error(`Upload failed: ${e.message}`); await new Promise((q) => setTimeout(q, 1000)); }
     }
-    if (!res.ok || body.success === false) throw new Error(`Printer refused upload: ${JSON.stringify(body.messages || body)}`);
+    if (!r.ok || r.body.success === false) throw new Error(`Printer refused upload: ${JSON.stringify(r.body.messages || r.body)}`);
     onProgress(Math.min(off + CHUNK, buf.length), buf.length);
   }
 }
@@ -307,8 +321,23 @@ const server = http.createServer(async (req, res) => {
         say({ step: 'uploaded', msg: `Uploaded ${name}` });
         if (q.start === '1') {
           say({ step: 'start', msg: 'Starting print…' });
-          const r = await sdcpRequest(q.ip, info, 128, { Filename: name, StartLayer: 0 }, 15000);
-          const ack = r.response?.Data?.Ack ?? -1;
+          // The printer checks and stores the file after the last chunk, so it can take a few seconds
+          // to show up. Wait until it is in the file list, then start it by the path the printer
+          // reports (Phrozen wants "/local/<name>"; other SDCP boards take the bare name).
+          let stored = null;
+          for (let i = 0; i < 15 && !stored; i++) {
+            const fl = await sdcpRequest(q.ip, info, 258, { Url: '/local/' }, 8000).catch(() => null);
+            const list = fl?.response?.Data?.FileList || [];
+            stored = list.map((f) => f.name).find((n) => n === name || n.endsWith('/' + name)) || null;
+            if (!stored) await new Promise((r) => setTimeout(r, 1000));
+          }
+          const tries = [...new Set([stored, `/local/${name}`, name].filter(Boolean))];
+          let ack = -1;
+          for (const fn of tries) {
+            const r = await sdcpRequest(q.ip, info, 128, { Filename: fn, StartLayer: 0 }, 15000);
+            ack = r.response?.Data?.Ack ?? -1;
+            if (ack !== 2) break; // 2 = file not found: try the next form of the name
+          }
           if (ack !== 0) throw new Error(`Printer refused to start: ${PRINT_ACK[ack] || 'code ' + ack}`);
           say({ step: 'started', msg: 'Print started' });
         }

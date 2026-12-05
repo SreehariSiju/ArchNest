@@ -170,3 +170,21 @@ button.danger { color: #e07272; }
 #islandInfo .ok { color: #6fcf8a; }
 
 h1 .logo { width: 22px; height: 22px; vertical-align: -5px; margin-right: 7px; }
+
+.pst { padding: 8px 0; border-top: 1px solid var(--line); }
+.pst:first-child { border-top: 0; padding-top: 2px; }
+.pst.off { opacity: .55; }
+.pstTop { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.pstTop span { color: var(--muted); }
+.pstTop span.ok { color: #3fbf6f; }
+.pstFile { font-size: 11.5px; color: var(--muted2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 2px 0 5px; }
+.pstInfo { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+.pst .bar > div { height: 100%; background: #2f6fd6; transition: width .4s; }
+.pstInfo { flex-wrap: wrap; row-gap: 2px; }
+.pstInfo span { white-space: nowrap; }
+
+.sumRefresh { float: right; padding: 0 7px; min-height: 0; height: 20px; line-height: 18px; font-size: 13px; }
+
+.seg { display: flex; gap: 2px; margin: 8px 0 6px; }
+.seg button { flex: 1; padding: 5px 2px; font-size: 12px; white-space: nowrap; }
+.seg button.on { background: var(--accent, #2f6fd6); color: #fff; border-color: transparent; }

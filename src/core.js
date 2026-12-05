@@ -1,6 +1,7 @@
 // Footprint rasterising + plate nesting. Runs inside a Web Worker (or main thread fallback).
 // Units: mm. Plate origin at its centre, +X right, +Y towards the back.
 
+import { deadDist, deadBounds } from './deadzones.js';
 const FINE = 0.25; // footprint sample size (mm)
 
 // ---------- footprint: filled XY silhouette of a mesh ----------
@@ -135,16 +136,14 @@ class Plate {
       if (x < m || y < m || x >= this.Wc - m || y >= this.Hc - m) this.set(x, y);
   }
   dead(zones) {
-    const c = this.c;
+    const c = this.c, hx = this.W / 2, hy = this.D / 2;
     for (const z of zones) {
-      const x0 = Math.max(0, Math.floor((z.x - z.r + this.W / 2) / c)), x1 = Math.min(this.Wc - 1, Math.floor((z.x + z.r + this.W / 2) / c));
-      const y0 = Math.max(0, Math.floor((z.y - z.r + this.D / 2) / c)), y1 = Math.min(this.Hc - 1, Math.floor((z.y + z.r + this.D / 2) / c));
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-        // block every cell the circle touches
-        const px = Math.max(x * c, Math.min(z.x + this.W / 2, (x + 1) * c));
-        const py = Math.max(y * c, Math.min(z.y + this.D / 2, (y + 1) * c));
-        if ((px - z.x - this.W / 2) ** 2 + (py - z.y - this.D / 2) ** 2 <= z.r * z.r) this.set(x, y);
-      }
+      const b = deadBounds(z);
+      const x0 = Math.max(0, Math.floor((b[0] + hx) / c)), x1 = Math.min(this.Wc - 1, Math.floor((b[2] + hx) / c));
+      const y0 = Math.max(0, Math.floor((b[1] + hy) / c)), y1 = Math.min(this.Hc - 1, Math.floor((b[3] + hy) / c));
+      // block every cell the zone touches (cell centre within half a cell diagonal)
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++)
+        if (deadDist(z, (x + 0.5) * c - hx, (y + 0.5) * c - hy) <= c * 0.7072) this.set(x, y);
     }
   }
   fits(sm, wps, h, X, Y) {

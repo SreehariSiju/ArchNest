@@ -10,6 +10,7 @@ import { readZip } from './zip.js';
 import { buildExpoPreview, disposeGroup } from './expoPreview.js';
 import { SUPPORT_DEFAULTS, autoSupportPoints, supportGeometry, liftFor, tipBase } from './supports.js';
 import { smartSupportPoints } from './smartSupports.js';
+import { deadDist, deadLabel } from './deadzones.js';
 
 // ---------------- settings ----------------
 const PRINTERS = {
@@ -20,7 +21,7 @@ const PRINTERS = {
 const userPrinters = JSON.parse(localStorage.getItem('ta.userPrinters') || '{}');
 Object.assign(PRINTERS, userPrinters);
 PRINTERS.custom = { name: 'Custom printer', w: 200, d: 120, h: 200, resX: 15120, resY: 6230 };
-const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3,
+const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3, deadTool: 'spot', deadBrush: 2, deadErase: 3,
   cutH: 1, hollowWall: 2, hollowMode: 'off', holeD: 3,
   supTip: 0.4, supTipLen: 1.2, supSpacing: 2.5, supAngle: 45, supInternal: true,
   supPillar: 1.0, supFoot: 2.0, supLift: 5, supBrace: true, supBraceD: 0.8, supBraceH: 3,
@@ -32,6 +33,8 @@ const saveSettings = () => localStorage.setItem('ta.settings', JSON.stringify(S)
 const deadKey = () => `ta.dead.${S.printer}`;
 let dead = JSON.parse(localStorage.getItem(deadKey()) || '[]');
 const saveDead = () => localStorage.setItem(deadKey(), JSON.stringify(dead));
+let deadDraft = null; // zone being dragged out (brush / box)
+const deadUndo = [];
 
 const $ = (id) => document.getElementById(id);
 
@@ -111,25 +114,49 @@ function buildPlate() {
   plateGroup.add(ax);
 }
 
-function buildDead() {
-  deadGroup.clear();
-  for (const z of dead) {
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(z.r, 40), new THREE.MeshBasicMaterial({ color: 0x050505 }));
-    disc.position.set(z.x, z.y, 0.03);
-    deadGroup.add(disc);
-    const rp = [];
-    for (let i = 0; i < 48; i++) { const a = (i / 48) * Math.PI * 2; rp.push(Math.cos(a) * z.r, Math.sin(a) * z.r, 0); }
-    const ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(rp, 3)),
-      new THREE.LineBasicMaterial({ color: 0xe05252 }));
-    ring.position.set(z.x, z.y, 0.04);
-    deadGroup.add(ring);
+// flat geometry of a dead zone, grown by `grow` mm (the red outline is the same shape grown a bit, drawn underneath)
+function deadGeom(z, grow) {
+  if (z.type === 'rect') {
+    const g = new THREE.PlaneGeometry(z.x1 - z.x0 + 2 * grow, z.y1 - z.y0 + 2 * grow);
+    g.translate((z.x0 + z.x1) / 2, (z.y0 + z.y1) / 2, 0);
+    return g;
   }
+  if (z.type === 'stroke') {
+    const r = z.r + grow, v = [], N = 20;
+    for (const [x, y] of z.pts) for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2, b = ((i + 1) / N) * Math.PI * 2;
+      v.push(x, y, 0, x + Math.cos(a) * r, y + Math.sin(a) * r, 0, x + Math.cos(b) * r, y + Math.sin(b) * r, 0);
+    }
+    for (let i = 1; i < z.pts.length; i++) {
+      const [ax, ay] = z.pts[i - 1], [bx, by] = z.pts[i], L = Math.hypot(bx - ax, by - ay) || 1;
+      const nx = (-(by - ay) / L) * r, ny = ((bx - ax) / L) * r;
+      v.push(ax + nx, ay + ny, 0, ax - nx, ay - ny, 0, bx - nx, by - ny, 0, ax + nx, ay + ny, 0, bx - nx, by - ny, 0, bx + nx, by + ny, 0);
+    }
+    return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  }
+  const g = new THREE.CircleGeometry(z.r + grow, 40);
+  g.translate(z.x, z.y, 0);
+  return g;
+}
+const deadBlack = new THREE.MeshBasicMaterial({ color: 0x050505, side: THREE.DoubleSide });
+const deadRed = new THREE.MeshBasicMaterial({ color: 0xe05252, side: THREE.DoubleSide });
+function buildDead() {
+  deadGroup.traverse((o) => o.geometry && o.geometry.dispose());
+  deadGroup.clear();
+  const all = deadDraft ? [...dead, deadDraft] : dead;
+  for (const z of all) {
+    const red = new THREE.Mesh(deadGeom(z, 0.35), deadRed); red.position.z = 0.03; deadGroup.add(red);
+    const blk = new THREE.Mesh(deadGeom(z, 0), deadBlack); blk.position.z = 0.04; deadGroup.add(blk);
+  }
+  if (deadDraft) return; // live preview while dragging: skip the list
+  const pn = PRINTERS[S.printer]?.name || 'this printer';
+  $('deadFor').textContent = `Saved for ${pn}. They come back every time you pick this printer, also after restarting.`;
   const ul = $('deadList');
   ul.innerHTML = '';
   dead.forEach((z, i) => {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="dot" style="background:#000;border:1px solid #e05252"></span><span class="name">X ${z.x.toFixed(1)}, Y ${z.y.toFixed(1)} · r ${z.r} mm</span><span class="x" title="Remove">✕</span>`;
-    li.querySelector('.x').onclick = () => { dead.splice(i, 1); saveDead(); buildDead(); scheduleValidate(); };
+    li.innerHTML = `<span class="dot" style="background:#000;border:1px solid #e05252"></span><span class="name">${deadLabel(z)}</span><span class="x" title="Remove">✕</span>`;
+    li.querySelector('.x').onclick = () => { deadPush(); dead.splice(i, 1); deadCommit(); };
     ul.appendChild(li);
   });
 }
@@ -637,12 +664,30 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   if (deadMode) {
     const p = groundPoint();
     if (!p) return;
-    const hit = dead.findIndex((z) => Math.hypot(z.x - p.x, z.y - p.y) <= z.r);
-    if (hit >= 0) dead.splice(hit, 1);
-    else if (Math.abs(p.x) <= S.w / 2 && Math.abs(p.y) <= S.d / 2) dead.push({ x: +p.x.toFixed(1), y: +p.y.toFixed(1), r: S.deadR });
-    saveDead(); buildDead(); scheduleValidate();
     controls.enabled = false;
-    drag = { dead: true };
+    renderer.domElement.setPointerCapture(e.pointerId);
+    deadPush();
+    const inPlate = Math.abs(p.x) <= S.w / 2 && Math.abs(p.y) <= S.d / 2;
+    const P = [+p.x.toFixed(2), +p.y.toFixed(2)];
+    const tool = S.deadTool;
+    if (tool === 'spot') {
+      const hit = dead.findIndex((z) => deadDist(z, p.x, p.y) === 0);
+      if (hit >= 0) dead.splice(hit, 1);
+      else if (inPlate) dead.push({ x: +p.x.toFixed(1), y: +p.y.toFixed(1), r: S.deadR });
+      else deadUndo.pop();
+      deadCommit();
+      drag = { dead: true };
+    } else if (tool === 'brush') {
+      if (!inPlate) { deadUndo.pop(); drag = { dead: true }; return; }
+      deadDraft = { type: 'stroke', r: S.deadBrush / 2, pts: [P] };
+      buildDead();
+      drag = { dead: 'brush' };
+    } else if (tool === 'rect') {
+      deadDraft = { type: 'rect', x0: P[0], y0: P[1], x1: P[0], y1: P[1] };
+      drag = { dead: 'rect', a: P };
+    } else {
+      drag = { dead: 'erase', changed: deadErase(p) };
+    }
     return;
   }
   if (supMode) { supportClick(); return; }
@@ -660,6 +705,21 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   renderer.domElement.setPointerCapture(e.pointerId);
 });
 renderer.domElement.addEventListener('pointermove', (e) => {
+  if (drag && drag.dead && drag.dead !== true) {
+    setRay(e);
+    const p = groundPoint();
+    if (!p) return;
+    const x = Math.max(-S.w / 2, Math.min(S.w / 2, p.x)), y = Math.max(-S.d / 2, Math.min(S.d / 2, p.y));
+    if (drag.dead === 'brush') {
+      const pts = deadDraft.pts, [lx, ly] = pts[pts.length - 1];
+      if (Math.hypot(x - lx, y - ly) >= Math.max(0.2, deadDraft.r * 0.4)) { pts.push([+x.toFixed(2), +y.toFixed(2)]); buildDead(); }
+    } else if (drag.dead === 'rect') {
+      const [ax, ay] = drag.a;
+      deadDraft = { type: 'rect', x0: Math.min(ax, x), y0: Math.min(ay, y), x1: Math.max(ax, x), y1: Math.max(ay, y) };
+      buildDead();
+    } else if (drag.dead === 'erase') { if (deadErase(p)) { drag.changed = true; } }
+    return;
+  }
   if (!drag || !drag.plane) return;
   setRay(e);
   const p = new THREE.Vector3();
@@ -669,6 +729,14 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   drag.moved = true;
 });
 window.addEventListener('pointerup', (e) => {
+  if (drag && drag.dead && drag.dead !== true) {
+    const z = deadDraft; deadDraft = null;
+    let keep = drag.dead === 'erase' ? drag.changed : false;
+    if (z && z.type === 'rect' && z.x1 - z.x0 >= 0.3 && z.y1 - z.y0 >= 0.3) { dead.push({ type: 'rect', x0: +z.x0.toFixed(2), y0: +z.y0.toFixed(2), x1: +z.x1.toFixed(2), y1: +z.y1.toFixed(2) }); keep = true; }
+    if (z && z.type === 'stroke') { dead.push(z); keep = true; }
+    if (!keep) deadUndo.pop();
+    deadCommit();
+  }
   if (drag && drag.empty && Math.hypot(e.clientX - drag.start.x, e.clientY - drag.start.y) < 4 && !e.shiftKey) { selected.clear(); colorize(); }
   if (drag && drag.moved) { for (const [s] of drag.orig) s.off = false; scheduleValidate(); }
   drag = null;
@@ -693,6 +761,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'r') act(e.shiftKey ? 'rotL' : 'rotR');
   else if (k === 'f') act('flip');
   else if (k === 'l') act('flat');
+  else if (k === 'z' && (e.ctrlKey || e.metaKey) && deadMode) { e.preventDefault(); undoDead(); }
   else if (k === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); act('dup'); }
   else if (k === 'a' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); models.forEach((m) => selected.add(m)); colorize(); }
   else if (k === 'escape') { selected.clear(); if (deadMode) toggleDead(); if (supMode) setPlacement(false); colorize(); }
@@ -703,7 +772,7 @@ function toggleDead() {
   $('btnDead').classList.toggle('active', deadMode);
   $('btnDead').textContent = deadMode ? 'Done marking' : 'Mark dead zones';
   view.classList.toggle('deadmode', deadMode);
-  if (deadMode) { $('status').textContent = 'Click the plate to add a dead zone. Click a dead zone to remove it.'; }
+  if (deadMode) deadStatus();
   else updateStatus();
 }
 
@@ -720,7 +789,7 @@ pSel.onchange = () => {
   S.printer = pSel.value;
   if (S.printer !== 'custom') Object.assign(S, { w: PRINTERS[S.printer].w, d: PRINTERS[S.printer].d, h: PRINTERS[S.printer].h || 235, resX: PRINTERS[S.printer].resX, resY: PRINTERS[S.printer].resY });
   for (const k of ['plateW', 'plateD', 'plateH', 'resX', 'resY']) $(k).value = S[{ plateW: 'w', plateD: 'd', plateH: 'h', resX: 'resX', resY: 'resY' }[k]];
-  dead = JSON.parse(localStorage.getItem(deadKey()) || '[]');
+  dead = JSON.parse(localStorage.getItem(deadKey()) || '[]'); deadUndo.length = 0;
   saveSettings(); buildPlate(); buildDead(); resetCamera(); scheduleValidate(); renderTabs();
 };
 const plateChanged = () => { S.printer = 'custom'; pSel.value = 'custom'; saveSettings(); buildPlate(); buildDead(); scheduleValidate(); };
@@ -731,7 +800,36 @@ bindNum('resX', 'resX', plateChanged);
 bindNum('resY', 'resY', plateChanged);
 bindNum('gap', 'gap');
 bindNum('margin', 'margin');
-bindNum('deadR', 'deadR');
+// dead-zone tools: spot / brush / box / eraser, with undo
+function deadPush() { deadUndo.push(JSON.stringify(dead)); if (deadUndo.length > 100) deadUndo.shift(); }
+function deadCommit() { saveDead(); buildDead(); scheduleValidate(); updateToolBadges(); }
+function deadErase(p) {
+  const rr = S.deadErase / 2, n = dead.length;
+  dead = dead.filter((z) => deadDist(z, p.x, p.y) > rr);
+  if (dead.length !== n) { buildDead(); return true; }
+  return false;
+}
+function undoDead() { if (!deadUndo.length) return; dead = JSON.parse(deadUndo.pop()); deadCommit(); }
+const DEAD_TOOLS = {
+  spot: ['Spot radius', 'deadR', 'Click the plate to drop a round dead spot. Click a spot again to remove it.'],
+  brush: ['Brush width', 'deadBrush', 'Click and drag to paint over a damaged line or streak.'],
+  rect: [null, null, 'Click and drag to mark a rectangle.'],
+  erase: ['Eraser size', 'deadErase', 'Click or drag over dead zones to remove them.'],
+};
+function deadStatus() { $('status').textContent = DEAD_TOOLS[S.deadTool][2] + '  Ctrl+Z undoes. Esc when done.'; }
+function setDeadTool(t) {
+  if (!DEAD_TOOLS[t]) t = 'spot';
+  S.deadTool = t; saveSettings();
+  document.querySelectorAll('#deadTools button').forEach((b) => b.classList.toggle('on', b.dataset.dt === t));
+  const [label, key] = DEAD_TOOLS[t];
+  $('deadRLabel').parentElement.style.display = key ? '' : 'none';
+  if (key) { $('deadRLabel').textContent = label; $('deadR').value = S[key]; }
+  if (deadMode) deadStatus();
+}
+document.querySelectorAll('#deadTools button').forEach((b) => (b.onclick = () => { setDeadTool(b.dataset.dt); if (!deadMode) toggleDead(); }));
+$('deadR').onchange = () => { const v = parseFloat($('deadR').value), key = DEAD_TOOLS[S.deadTool][1]; if (key && v > 0) { S[key] = v; saveSettings(); } else if (key) $('deadR').value = S[key]; };
+$('btnDeadUndo').onclick = undoDead;
+setDeadTool(S.deadTool);
 for (const [id, key] of [['step', 'step'], ['cell', 'cell']]) {
   $(id).value = String(S[key]);
   $(id).onchange = () => { S[key] = parseFloat($(id).value); saveSettings(); };
@@ -746,7 +844,7 @@ $('btnClear').onclick = () => { if (models.length && confirm('Remove all models?
 $('btnArrange').onclick = () => arrange(0);
 $('btnOptimize').onclick = () => arrange(15000);
 $('btnDead').onclick = toggleDead;
-$('btnDeadClear').onclick = () => { if (dead.length && confirm('Clear all dead zones for this printer?')) { dead = []; saveDead(); buildDead(); scheduleValidate(); } };
+$('btnDeadClear').onclick = () => { if (dead.length && confirm('Clear all dead zones for this printer?')) { deadPush(); dead = []; deadCommit(); } };
 $('btnExport').onclick = exportSTL;
 
 // ---- flatten base (cut) ----
@@ -1378,6 +1476,14 @@ function saveOrder() { localStorage.setItem('ta.buildOrder', JSON.stringify(buil
 let saveTimer = 0;
 function saveBuildSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { saveBuild(builds[active]); renderTabs(); }, 800); }
 
+// Every start is a fresh, empty plate: builds from the last session are thrown away.
+// Printer, resin profiles, dead zones and other settings are kept (they live in localStorage).
+async function startFresh() {
+  await store.clearAll();
+  localStorage.removeItem('ta.buildOrder');
+  localStorage.removeItem('ta.activeBuild');
+  return restoreBuilds();
+}
 async function restoreBuilds() {
   const order = JSON.parse(localStorage.getItem('ta.buildOrder') || '[]');
   const recs = (await store.getBuilds().catch(() => [])).filter((r) => r && r.id);
@@ -1421,7 +1527,7 @@ initPrint({
     return { count: list.length, bad: list.filter((m) => m.bad).length, volumeMl: list.reduce((s, m) => s + (m.vol || 0), 0), maxH: list.reduce((h, m) => Math.max(h, (m.h || 0) - (m.cut || 0) + liftOf(m)), 0) };
   },
 });
-restoreBuilds();
+startFresh();
 
 // test hook
 window.__ta = { models, addFiles, arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize };
