@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ArchNest</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20512%20512%22%3E%20%3Crect%20x%3D%2216%22%20y%3D%2216%22%20width%3D%22480%22%20height%3D%22480%22%20rx%3D%22112%22%20fill%3D%22%232f6fd6%22/%3E%20%3Cpath%20d%3D%22M128%20330%20L108%20182%20Q106%20164%20122%20173%20L186%20214%20L238%20128%20Q256%20100%20274%20128%20L326%20214%20L390%20173%20Q406%20164%20404%20182%20L384%20330%20Z%22%20fill%3D%22%23fff%22%20stroke%3D%22%23fff%22%20stroke-width%3D%2216%22%20stroke-linejoin%3D%22round%22/%3E%20%3Ccircle%20cx%3D%22114%22%20cy%3D%22168%22%20r%3D%2220%22%20fill%3D%22%23fff%22/%3E%20%3Ccircle%20cx%3D%22256%22%20cy%3D%22110%22%20r%3D%2222%22%20fill%3D%22%23fff%22/%3E%20%3Ccircle%20cx%3D%22398%22%20cy%3D%22168%22%20r%3D%2220%22%20fill%3D%22%23fff%22/%3E%20%3Crect%20x%3D%22124%22%20y%3D%22356%22%20width%3D%22264%22%20height%3D%2246%22%20rx%3D%2223%22%20fill%3D%22%23fff%22/%3E%20%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="side">
+      <h1><button id="btnTheme" title="Switch light / dark mode">☀</button><svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"> <rect x="16" y="16" width="480" height="480" rx="112" fill="#2f6fd6"/> <path d="M128 330 L108 182 Q106 164 122 173 L186 214 L238 128 Q256 100 274 128 L326 214 L390 173 Q406 164 404 182 L384 330 Z" fill="#fff" stroke="#fff" stroke-width="16" stroke-linejoin="round"/> <circle cx="114" cy="168" r="20" fill="#fff"/> <circle cx="256" cy="110" r="22" fill="#fff"/> <circle cx="398" cy="168" r="20" fill="#fff"/> <rect x="124" y="356" width="264" height="46" rx="23" fill="#fff"/> </svg>ArchNest <span class="hint" style="font-size:11px;font-weight:400">dental plate slicer</span></h1>
+
+      <section>
+        <h2>Printer</h2>
+        <select id="printer"></select>
+        <div class="row" id="resRow">
+          <label>Res X (px) <input id="resX" type="number" step="1" /></label>
+          <label>Res Y (px) <input id="resY" type="number" step="1" /></label>
+        </div>
+        <div class="row">
+          <label>Width (mm) <input id="plateW" type="number" step="0.01" /></label>
+          <label>Depth (mm) <input id="plateD" type="number" step="0.01" /></label>
+          <label>Height (mm) <input id="plateH" type="number" step="1" min="10" /></label>
+        </div>
+        <div id="infoPrinter" class="kv" style="margin-top:8px"></div>
+      </section>
+
+      <section>
+        <h2>Job settings</h2>
+        <label class="lbl">Resin profile</label>
+        <div class="btns" style="margin-top:4px">
+          <select id="resinSel" style="flex:1;min-width:0"></select>
+          <button id="btnResin" title="Edit exposure, lift, retract…">Settings…</button>
+        </div>
+        <div class="btns">
+          <button id="btnResinAdd" title="New resin profile with default values">+ New resin</button>
+          <button id="btnResinImport" title="Import from a ChituBox/Phrozen profile (.cfgx, .cfg), a sliced file (.ctb, .prz, .goo, .pwmx…) or an exported .json">Import…</button>
+        </div>
+        <input id="resinFile" type="file" multiple hidden />
+        <div id="infoJob" class="kv"></div>
+      </section>
+
+      <section>
+        <h2>Export STL <span class="hint">(to slice in ChituBox instead)</span></h2>
+        <button id="btnExport">Export plate STL</button>
+        <div id="exportInfo" class="info"></div>
+      </section>
+    </aside>
+
+    <main id="view">
+      <div id="tabs"><div id="tabList"></div><button id="btnNewTab" title="New build tab (keeps the current one)">+ New build</button></div>
+      <div id="tools">
+        <button class="tool" data-panel="pCut" title="Flatten base: cut the models at a height"><svg viewBox="0 0 24 24"><path d="M3 15h18M6 15V6h12v9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 19h16" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2 2"/></svg><span>Cut</span></button>
+        <button class="tool" data-panel="pSup" title="Supports"><svg viewBox="0 0 24 24"><path d="M3 6h18v4H3z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 10v9M12 10v9M17 10v9M5 20h4M10 20h4M15 20h4" stroke="currentColor" stroke-width="1.8"/></svg><span>Supports</span></button>
+        <button class="tool" data-panel="pHollow" title="Hollow + drain holes"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="8" y="9" width="8" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 1.5"/></svg><span>Hollow</span></button>
+        <button class="tool" data-panel="pArrange" title="Auto-arrange the models on the plate"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="3" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="13" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="13" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Arrange</span></button>
+        <button class="tool" data-panel="pCalib" title="Calibration: resin exposure test"><svg viewBox="0 0 24 24"><path d="M3 20h18" stroke="currentColor" stroke-width="1.8"/><path d="M5 20v-4h3v4M10.5 20v-8h3v8M16 20V8h3v12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Calibrate</span></button>
+        <button class="tool" data-panel="pDead" title="Dead zones: damaged LCD spots to keep models off"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 9l6 6M15 9l-6 6" stroke="currentColor" stroke-width="1.8"/></svg><span>LCD dead</span></button>
+      </div>
+
+      <div id="pArrange" class="panel" hidden><div class="panelHead">Auto-arrange <button class="close" title="Close">✕</button></div>
+      <div class="row">
+        <label>Gap (mm) <input id="gap" type="number" step="0.5" min="0" /></label>
+        <label>Edge (mm) <input id="margin" type="number" step="0.5" min="0" /></label>
+      </div>
+      <div class="row">
+        <label>Rotation step
+          <select id="step"><option value="5">5°</option><option value="10">10°</option><option value="15">15°</option><option value="30">30°</option><option value="90">90°</option></select>
+        </label>
+        <label>Precision
+          <select id="cell"><option value="0.5">0.5 mm</option><option value="1">1 mm (fast)</option></select>
+        </label>
+      </div>
+      <div class="btns">
+        <button id="btnArrange" class="primary">Arrange</button>
+        <button id="btnOptimize" title="Keeps trying different layouts for 15 seconds and keeps the best one">Squeeze more</button>
+      </div>
+      <div class="note-sm">Squeeze more can take a while (about 15 s): it tries many layouts to fit extra arches.</div>
+      <div id="squeezeBar" class="bar" hidden><div></div></div>
+      </div>
+      <div id="pCalib" class="panel" hidden><div class="panelHead">Calibration <button class="close" title="Close">✕</button></div>
+      <button id="btnExpo" class="wide" title="Print a row of test cells with different exposure times to find the right setting for a resin">Resin exposure test…</button>
+        <div class="note-sm">Prints a row of small cells, each with a different exposure time, so you can pick the best one for a resin.</div>
+      </div>
+
+      <div id="pDead" class="panel" hidden><div class="panelHead">Dead zones (damaged LCD spots) <button class="close" title="Close">✕</button></div>
+      <div class="btns">
+        <button id="btnDead">Mark dead zones</button>
+        <label>Radius (mm) <input id="deadR" type="number" step="0.5" min="0.5" /></label>
+      </div>
+      <ul id="deadList"></ul>
+      <button id="btnDeadClear" class="ghost">Clear dead zones</button>
+      <div class="note-sm">Mark spots where the LCD is damaged. Arrange keeps models off them, and models on one turn red.</div>
+      </div>
+      <div id="pCut" class="panel" hidden>
+        <div class="panelHead">Flatten base <button class="close" title="Close">✕</button></div>
+        <div class="note-sm">Cuts the bottom off models so the base is flat. Parts touching the plate show green: cut until the whole base is green.</div>
+        <div class="frow"><span>Cut height</span><span><input id="cutH" type="number" step="0.1" min="0" /> mm</span></div>
+        <div class="btns">
+          <button id="btnCutSel" class="primary" title="Cut the selected models">Cut selected</button>
+          <button id="btnCutAll" title="Cut every model on the plate at this height">Cut all</button>
+          <button id="btnCutReset" class="ghost" title="Undo the cut on the selected models (all if none selected)">Reset</button>
+        </div>
+      </div>
+
+      <div id="pSup" class="panel" hidden>
+        <div class="panelHead">Supports <button class="close" title="Close">✕</button></div>
+        <div class="frow"><span>Dental preset</span><select id="supPreset">
+          <option value="">Choose a preset…</option>
+          <option value="shell">Hollow shell / tilted arch</option>
+          <option value="light">Small or thin model (light)</option>
+          <option value="heavy">Full solid arch on supports (heavy)</option>
+          <option value="aligner">Aligner model (tilted, few marks)</option>
+        </select></div>
+        <div class="frow" title="Tilt the selected models so the front teeth come up: smaller cross-sections per layer peel off the screen more gently"><span>Tilt front up</span><span><input id="tiltDeg" type="number" step="5" min="0" max="60" /> ° <button id="btnTilt">Tilt</button></span></div>
+        <div class="subHead">Touchpoint placement</div>
+        <div class="seg" id="supPlace"><button data-v="auto" class="on">Auto placement</button><button data-v="manual">Manual placement</button></div>
+        <div class="note-sm" id="supPlaceNote"></div>
+        <div class="subHead">Support structure</div>
+        <div class="seg tabsMini" id="supTabs"><button data-t="tTouch" class="on">Touchpoints</button><button data-t="tPillar">Pillars</button><button data-t="tRaft">Rafts</button></div>
+        <div id="tTouch" class="tpane">
+          <div class="frow" title="Diameter where the support touches the model"><span>Touchpoint size</span><span><input id="supTip" type="number" step="0.05" min="0.15" /> mm</span></div>
+          <div class="frow" title="Length of the cone at the tip"><span>Tip length</span><span><input id="supTipLen" type="number" step="0.1" min="0.3" /> mm</span></div>
+          <div class="frow" title="Distance between supports (smaller = denser)"><span>Density (spacing)</span><span><input id="supSpacing" type="number" step="0.5" min="1" /> mm</span></div>
+          <div class="frow" title="Surfaces flatter than this (from horizontal) get supports"><span>Overhang angle</span><span><input id="supAngle" type="number" step="5" min="10" max="89" /> °</span></div>
+          <div class="frow" title="Let supports stand on lower parts of the model, not only on the plate"><span>Allow internal supports on model</span><label class="switch"><input id="supInternal" type="checkbox" /><i></i></label></div>
+        </div>
+        <div id="tPillar" class="tpane" hidden>
+          <div class="frow" title="Tree: neighbouring pillars join into one trunk (less resin, fewer columns)"><span>Structure type</span><select id="supStruct"><option value="classic">Classic</option><option value="tree">Tree (branching)</option></select></div>
+          <div class="frow" title="Pillars closer than this join into one trunk"><span>Tree merge distance</span><span><input id="treeDist" type="number" step="0.5" min="1" /> mm</span></div>
+          <div class="frow"><span>Pillar diameter</span><span><input id="supPillar" type="number" step="0.1" min="0.4" /> mm</span></div>
+          <div class="frow" title="Foot where the pillar meets the plate (no raft)"><span>Pillar bottom diameter</span><span><input id="supFoot" type="number" step="0.1" min="0.4" /> mm</span></div>
+          <div class="frow" title="Gap between the plate and the model when there is no raft"><span>Height above plate</span><span><input id="supLift" type="number" step="0.5" min="1" /> mm</span></div>
+          <div class="frow" title="Zig-zag braces between neighbouring pillars"><span>Cross bracing</span><label class="switch"><input id="supBrace" type="checkbox" /><i></i></label></div>
+          <div class="frow"><span>Brace width</span><span><input id="supBraceD" type="number" step="0.1" min="0.3" /> mm</span></div>
+          <div class="frow" title="Vertical step of each brace"><span>Brace height</span><span><input id="supBraceH" type="number" step="0.5" min="1" /> mm</span></div>
+        </div>
+        <div id="tRaft" class="tpane" hidden>
+          <div class="frow"><span>Raft type</span><select id="raftType"><option value="none">None</option><option value="mini">Mini rafts</option><option value="full">Full raft</option></select></div>
+          <div class="frow"><span>Raft thickness</span><span><input id="raftT" type="number" step="0.1" min="0.3" /> mm</span></div>
+          <div class="frow" title="Gap between the raft and the model"><span>Height above raft</span><span><input id="raftGap" type="number" step="0.5" min="1" /> mm</span></div>
+          <div class="frow" title="Radius of the raft around each pillar"><span>Raft radius</span><span><input id="raftR" type="number" step="0.5" min="0.5" /> mm</span></div>
+        </div>
+        <label class="check"><input id="showOver" type="checkbox" /> Show unsupported overhangs in red</label>
+        <div class="btns">
+          <button id="btnSupAuto" class="primary" title="Supports for the selected models (all if none selected)">Generate supports</button>
+          <button id="btnSupClear" class="ghost" title="Remove supports from the selected models (all if none selected)">Remove supports</button>
+        </div>
+        <div class="note-sm">Works on the selected models, or all models if none are selected. Structure settings update existing supports straight away.</div>
+      </div>
+
+      <div id="pHollow" class="panel" hidden>
+        <div class="panelHead">Hollow <button class="close" title="Close">✕</button></div>
+        <div class="note-sm">Saves resin. Pick a mode and click Apply hollow; Slice then makes the hollow print file.</div>
+        <div class="frow"><span>Mode</span><select id="hollowMode"><option value="off">Solid (no hollow)</option><option value="open">Hollow, open base</option><option value="holes">Hollow + drain holes</option></select></div>
+        <div class="frow"><span>Wall thickness</span><span><input id="hollowWall" type="number" step="0.5" min="0.8" /> mm</span></div>
+        <div class="frow"><span>Drain hole diameter</span><span><input id="holeD" type="number" step="0.5" min="1" /> mm</span></div>
+        <div class="note-sm">"Open base" leaves the bottom open like a dental shell. Drain holes go through the base.</div>
+        <div class="btns"><button id="btnHollowApply" class="primary">Apply hollow</button></div>
+        <div class="note-sm" id="hollowState"></div>
+      </div>
+
+      <div id="layerBar" hidden>
+        <div id="layerLabel"></div>
+        <button id="layerUp" title="Next layer up (↑)">▲</button>
+        <input id="layerSlider" type="range" min="1" max="1" step="1" value="1" title="Slide to look through the print layer by layer" />
+        <button id="layerDown" title="Next layer down (↓)">▼</button>
+        <button id="layerTop" class="ghost" title="Show the whole model">Top</button>
+      </div>
+      <div id="layerPanel" hidden>
+        <div class="lpHead"><span id="layerPanelTitle">Layer</span><span class="dim">as the printer exposes it</span></div>
+        <canvas id="layerCanvas"></canvas>
+      </div>
+      <div id="dropHint">Drop STL files (or a .zip of them) here</div>
+      <div id="toolbar">
+        <button data-act="rotL" title="Rotate -15° (Shift+R)">⟲ 15°</button>
+        <button data-act="rotR" title="Rotate +15° (R)">⟳ 15°</button>
+        <button data-act="flip" title="Flip upside down (F)">Flip</button>
+        <button data-act="flat" title="Lay flat (L)">Lay flat</button>
+        <button data-act="dup" title="Duplicate (Ctrl+D)">Duplicate</button>
+        <button data-act="del" title="Delete (Del)">Delete</button>
+      </div>
+      <div id="status"></div>
+      <div id="keys">Click = select · Shift+click = multi · Drag = move · R / Shift+R rotate · F flip · Del delete · Ctrl+A all · Right-drag = pan · Wheel = zoom</div>
+    </main>
+
+    <aside id="info">
+      <div class="card">
+        <div class="cardHead">Models</div>
+        <button id="btnAdd" class="primary">Add STL files…</button>
+        <input id="fileInput" type="file" accept=".stl,.zip" multiple hidden />
+        <label class="check"><input id="autoFlat" type="checkbox" /> Lay flat on import (largest flat face down)</label>
+        <label class="check"><input id="autoArrange" type="checkbox" /> Auto-arrange after import</label>
+        <ul id="modelList"></ul>
+        <button id="btnClear" class="ghost">Remove all</button>
+      </div>
+      <div class="card">
+        <div class="cardHead">Summary <span id="sumKind" class="hint"></span></div>
+        <div id="summary" class="kv"></div>
+      </div>
+      <div class="actions">
+        <button id="btnSlice" class="primary wide">Slice</button>
+        <div id="sliceInfo" class="info"></div>
+        <div id="islandInfo" class="info"></div>
+        <div class="btns">
+          <button id="btnSaveCtb" disabled>Save .ctb</button>
+          <button id="btnSend" class="primary" disabled>Send to printer…</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div id="expoModal" class="modal">
+    <div class="dialog wide">
+      <header><h3>Resin exposure test</h3><button class="close" title="Close">✕</button></header>
+      <div class="source">Prints one small test cell per exposure time in a single print. Every layer is exposed in steps at the same height, so each cell gets its own total time. Pick the best cell after printing and save its time to the resin profile.</div>
+      <div class="form">
+        <fieldset><legend>What to test</legend>
+          <label><span>Test</span><span class="inp"><select id="ex_test"><option value="normal">Normal exposure</option><option value="bottom">Bottom exposure</option></select></span></label>
+          <label><span>Start time</span><span class="inp"><input type="number" id="ex_start" step="0.1" min="0.1"><em>s</em></span></label>
+          <label><span>Step</span><span class="inp"><input type="number" id="ex_step" step="0.1" min="0.05"><em>s</em></span></label>
+          <label><span>Number of cells</span><span class="inp"><input type="number" id="ex_count" step="1" min="2" max="20"><em>cells</em></span></label>
+          <label><span>Test height</span><span class="inp"><input type="number" id="ex_height" step="0.5" min="2" max="20"><em>mm</em></span></label>
+          <div class="note" id="ex_times"></div>
+        </fieldset>
+        <fieldset><legend>Plate layout</legend>
+          <canvas id="ex_plan" width="330" height="190" style="width:100%"></canvas>
+          <div class="note">Uses the current tab's printer, resin profile (lift, layer height, bottom layers) and dead zones. Each cell has a label, pillars 0.3–1 mm, holes 0.3–1 mm, walls 0.1–0.6 mm and a gap comb 0.1–0.5 mm.</div>
+        </fieldset>
+        <fieldset class="full"><legend>After printing</legend>
+          <label><span>Best cell</span><span class="inp"><select id="ex_best"></select><button id="btnExpoApply">Save to resin profile</button></span></label>
+          <div class="note">Choose the shortest time where the smallest pillars stand, the holes stay open and the comb gaps don't fuse.</div>
+        </fieldset>
+        <div id="ex_info" class="note"></div>
+      </div>
+      <footer><span style="flex:1"></span><button class="close">Close</button><button id="btnExpoMake" class="primary">Create test print</button></footer>
+    </div>
+  </div>
+  <div id="resinModal" class="modal">
+    <div class="dialog wide">
+      <header><h3>Resin settings</h3><button class="close" title="Close">✕</button></header>
+      <div id="resinSource" class="source"></div>
+      <div id="resinForm" class="form"></div>
+      <footer>
+        <button id="btnResinDel" class="ghost danger">Delete</button>
+        <button id="btnResinReset" class="ghost">Reset values</button>
+        <span style="flex:1"></span>
+        <button id="btnResinExport" title="Save this profile to a .json file">Export…</button>
+        <button id="btnResinNew" title="Save these values as a new profile">Save as new</button>
+        <button id="btnResinSave" class="primary">Save</button>
+      </footer>
+    </div>
+  </div>
+
+  <div id="sendModal" class="modal">
+    <div class="dialog">
+      <header><h3>Send to printer</h3><button class="close" title="Close">✕</button></header>
+      <div class="form">
+        <label class="full">Printer
+          <span class="btns" style="margin:0"><select id="sendPrinter" style="flex:1"></select></span>
+          <span class="btns" style="margin:0"><button id="btnDiscover">Find printers</button><button id="btnAddIp">Add by IP</button><button id="btnForget" class="danger">Remove</button></span>
+        </label>
+        <label class="full">File name on printer <input id="sendName" type="text" /></label>
+        <label class="check"><input id="sendStart" type="checkbox" /> Start printing right after upload</label>
+        <div class="bar"><div id="sendBar"></div></div>
+        <div id="sendLog" class="info"></div>
+      </div>
+      <footer><span style="flex:1"></span><button class="close">Close</button><button id="btnDoSend" class="primary">Send</button></footer>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

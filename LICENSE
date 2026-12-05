@@ -1,0 +1,34 @@
+ArchNest
+Copyright (c) 2026 Sreehari Siju. All rights reserved.
+
+This software and its source code are the property of Sreehari Siju. The source
+code is published so that people can see how ArchNest works. Publishing it does
+not make it open source.
+
+You MAY, free of charge:
+  - download the official ArchNest release builds from this repository's
+    Releases page and install them;
+  - use those builds to prepare and print models, for personal or commercial work;
+  - read the source code here on GitHub, and report bugs or suggest features.
+
+You may NOT, without written permission from the copyright holder:
+  - copy, modify, merge, translate or build on the source code, in whole or in part;
+  - redistribute, sublicense, sell, rent or host the software or its source code,
+    in original or modified form;
+  - publish a product or service based on, derived from or including this code;
+  - remove or change this notice or the ArchNest name and logo.
+
+Forks created with GitHub's "Fork" button exist only as GitHub's Terms of Service
+require. They do not grant any of the rights listed above.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. ALWAYS CHECK SLICED FILES BEFORE PRINTING.
+IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING FAILED PRINTS, WASTED RESIN, OR DAMAGE TO PRINTERS, ARISING FROM THE USE
+OF THE SOFTWARE.
+
+ArchNest is not a medical device. It prepares 3D models for printing and does not
+diagnose or plan treatment.
+
+For permissions, contact the author through GitHub: https://github.com/SreehariSiju

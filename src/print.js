@@ -1,0 +1,572 @@
+// Resin settings page, slicing to CTB, saving and sending to the printer.
+import * as THREE from 'three';
+import { sliceModels } from './slicer.js';
+import { buildCTB } from './ctb.js';
+import { parseChituCfg, parseChituCfgx, parseCtb, fromUVtoolsProps } from './importers.js';
+import { buildExposureTest, drawPlan } from './exposure.js';
+import { askText } from './ask.js';
+
+const $ = (id) => document.getElementById(id);
+
+// Defaults taken from the settings this 16K printer has actually printed with (ChituBox history).
+const DEFAULT_RESIN = {
+  name: 'JAMG HE Orthodontic Model – 0.1 mm',
+  layerHeight: 0.1, bottomCount: 4, transitionCount: 6,
+  exposure: 2.8, bottomExposure: 30,
+  waitBefore: 3, bottomWaitBefore: 3, waitAfterCure: 0, bottomWaitAfterCure: 0, waitAfterLift: 0, bottomWaitAfterLift: 0,
+  pwm: 255, bottomPwm: 255,
+  bLiftH1: 8, bLiftS1: 80, bLiftH2: 3, bLiftS2: 120, bRetS1: 160, bRetH2: 2, bRetS2: 90,
+  nLiftH1: 6, nLiftS1: 130, nLiftH2: 2, nLiftS2: 180, nRetS1: 160, nRetH2: 2, nRetS2: 120,
+  density: 1.1, pricePerKg: 0,
+};
+
+// [key, label, unit, step, min, max]
+const FORM = [
+  ['Basic', [
+    ['layerHeight', 'Layer height', 'mm', 0.01, 0.01, 0.3],
+    ['bottomCount', 'Bottom layer count', 'layers', 1, 0, 100],
+    ['transitionCount', 'Transition layer count', 'layers', 1, 0, 100],
+    ['exposure', 'Exposure time', 's', 0.1, 0.1, 200],
+    ['bottomExposure', 'Bottom exposure time', 's', 0.5, 0.1, 400],
+    ['pwm', 'Light intensity (PWM)', '0–255', 1, 1, 255],
+    ['bottomPwm', 'Bottom light intensity (PWM)', '0–255', 1, 1, 255],
+  ]],
+  ['Bottom layers – lift & retract', [
+    ['bLiftH1', 'Lift distance 1 (slow peel)', 'mm', 0.1, 0, 50],
+    ['bLiftS1', 'Lift speed 1', 'mm/min', 1, 1, 1000],
+    ['bLiftH2', 'Lift distance 2', 'mm', 0.1, 0, 50],
+    ['bLiftS2', 'Lift speed 2', 'mm/min', 1, 1, 1000],
+    ['bRetS1', 'Retract speed 1 (fast)', 'mm/min', 1, 1, 1000],
+    ['bRetH2', 'Retract distance 2 (slow, near vat)', 'mm', 0.1, 0, 50],
+    ['bRetS2', 'Retract speed 2', 'mm/min', 1, 1, 1000],
+    ['bottomWaitBefore', 'Wait before exposure (rest after retract)', 's', 0.5, 0, 60],
+    ['bottomWaitAfterCure', 'Wait after exposure (before lift)', 's', 0.5, 0, 60],
+    ['bottomWaitAfterLift', 'Wait after lift', 's', 0.5, 0, 60],
+  ]],
+  ['Normal layers – lift & retract', [
+    ['nLiftH1', 'Lift distance 1 (slow peel)', 'mm', 0.1, 0, 50],
+    ['nLiftS1', 'Lift speed 1', 'mm/min', 1, 1, 1000],
+    ['nLiftH2', 'Lift distance 2', 'mm', 0.1, 0, 50],
+    ['nLiftS2', 'Lift speed 2', 'mm/min', 1, 1, 1000],
+    ['nRetS1', 'Retract speed 1 (fast)', 'mm/min', 1, 1, 1000],
+    ['nRetH2', 'Retract distance 2 (slow, near vat)', 'mm', 0.1, 0, 50],
+    ['nRetS2', 'Retract speed 2', 'mm/min', 1, 1, 1000],
+    ['waitBefore', 'Wait before exposure (rest after retract)', 's', 0.5, 0, 60],
+    ['waitAfterCure', 'Wait after exposure (before lift)', 's', 0.5, 0, 60],
+    ['waitAfterLift', 'Wait after lift', 's', 0.5, 0, 60],
+  ]],
+  ['Resin', [
+    ['density', 'Density', 'g/ml', 0.01, 0.5, 3],
+    ['pricePerKg', 'Price per kg (optional)', '', 1, 0, 100000],
+  ]],
+];
+
+// Starting profiles: exposures seen on the printers' current jobs (Dec 2026).
+const START_PROFILES = [
+  { ...DEFAULT_RESIN, name: 'JAMG HE Ortho – 16K – 0.1 mm – 4.5 s', exposure: 4.5 },
+  { ...DEFAULT_RESIN, name: 'JAMG HE Ortho – 14K – 0.1 mm – 4 s', exposure: 4 },
+];
+let resins = JSON.parse(localStorage.getItem('ta.resins') || 'null') || structuredClone(START_PROFILES);
+let resinIdx = Math.min(+localStorage.getItem('ta.resinIdx') || 0, resins.length - 1);
+const saveResins = () => { localStorage.setItem('ta.resins', JSON.stringify(resins)); localStorage.setItem('ta.resinIdx', String(resinIdx)); };
+export const currentResin = () => ({ ...DEFAULT_RESIN, ...resins[resinIdx] });
+
+// Network printers found by "Find printers" / "Add by IP", remembered between sessions.
+// { name, ip, proto: 'sdcp'|'legacy', id, mb, resX, resY, formats: ['CTB', ...], model }
+let netPrinters = JSON.parse(localStorage.getItem('ta.netPrinters') || '[]');
+const saveNet = () => localStorage.setItem('ta.netPrinters', JSON.stringify(netPrinters));
+
+let ctx; // { renderer, scene, camera, S, machine(), meshes(), hasBad(), status(text) }
+let last = null; // { blob, name, info, resX, resY }
+let slicing = false, cancel = false;
+
+// ---------------- resin page ----------------
+function renderResinSelect() {
+  const sel = $('resinSel');
+  sel.innerHTML = '';
+  resins.forEach((r, i) => sel.add(new Option(r.name, String(i))));
+  sel.value = String(resinIdx);
+}
+function openResinPage(source = '') {
+  $('resinSource').textContent = source;
+  const body = $('resinForm');
+  const r = currentResin();
+  body.innerHTML = `<label class="full">Profile name <input id="rf_name" type="text" value="${r.name.replace(/"/g, '&quot;')}"></label>` +
+    FORM.map(([title, fields]) => `<fieldset><legend>${title}</legend>${fields.map(([k, label, unit, step, min, max]) =>
+      `<label><span>${label}</span><span class="inp"><input type="number" id="rf_${k}" step="${step}" min="${min}" max="${max}" value="${r[k]}"><em>${unit}</em></span></label>`).join('')}</fieldset>`).join('') +
+    `<div class="note" id="rf_note"></div>`;
+  const note = () => {
+    const v = readForm();
+    $('rf_note').textContent = `Bottom: lifts ${(v.bLiftH1 + v.bLiftH2).toFixed(1)} mm total, retracts ${(v.bLiftH1 + v.bLiftH2 - v.bRetH2).toFixed(1)} mm fast + ${v.bRetH2} mm slow.  ` +
+      `Normal: lifts ${(v.nLiftH1 + v.nLiftH2).toFixed(1)} mm total, retracts ${(v.nLiftH1 + v.nLiftH2 - v.nRetH2).toFixed(1)} mm fast + ${v.nRetH2} mm slow.  ` +
+      `Time per normal layer ≈ ${layerSeconds(v, false).toFixed(1)} s.`;
+  };
+  body.oninput = note; note();
+  $('resinModal').classList.add('show');
+}
+function readForm() {
+  const v = { ...currentResin(), name: $('rf_name').value.trim() || 'Unnamed resin' };
+  for (const [, fields] of FORM) for (const [k] of fields) { const x = parseFloat($('rf_' + k).value); if (!isNaN(x)) v[k] = x; }
+  v.bRetH2 = Math.min(v.bRetH2, v.bLiftH1 + v.bLiftH2); v.nRetH2 = Math.min(v.nRetH2, v.nLiftH1 + v.nLiftH2);
+  return v;
+}
+function layerSeconds(r, bottom) {
+  const p = bottom ? 'b' : 'n';
+  const H = r[p + 'LiftH1'] + r[p + 'LiftH2'];
+  const t = (d, s) => (d > 0 && s > 0 ? d / s : 0);
+  const move = t(r[p + 'LiftH1'], r[p + 'LiftS1']) + t(r[p + 'LiftH2'], r[p + 'LiftS2']) + t(H - r[p + 'RetH2'], r[p + 'RetS1']) + t(r[p + 'RetH2'], r[p + 'RetS2']);
+  const waits = bottom ? r.bottomWaitBefore + r.bottomWaitAfterCure + r.bottomWaitAfterLift : r.waitBefore + r.waitAfterCure + r.waitAfterLift;
+  return (bottom ? r.bottomExposure : r.exposure) + move * 60 + waits;
+}
+
+// ---------------- slicing ----------------
+function thumbnail(w, h) {
+  const { renderer, scene, camera } = ctx;
+  const cam = camera.clone(); cam.aspect = w / h; cam.updateProjectionMatrix();
+  const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 });
+  const old = renderer.getRenderTarget();
+  renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, cam);
+  const buf = new Uint8Array(w * h * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+  renderer.setRenderTarget(old); rt.dispose();
+  const out = new Uint8Array(w * h * 4); // flip to top-down
+  for (let y = 0; y < h; y++) out.set(buf.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+  return { w, h, data: out };
+}
+
+export const getLast = () => last;
+export function invalidate() {
+  if (last) {
+    last = null;
+    $('sliceInfo').innerHTML = '<span class="warn">Plate or settings changed. Slice again.</span>';
+    $('btnSaveCtb').disabled = $('btnSend').disabled = true;
+    ctx.sliced && ctx.sliced();
+  }
+  updateSummary();
+}
+
+// ---------------- build tabs: per-tab print state ----------------
+export const getBuildState = () => ({ resinIdx, last, info: $('sliceInfo').innerHTML });
+export function setBuildState(st) {
+  resinIdx = Math.min(st?.resinIdx ?? resinIdx, resins.length - 1);
+  last = st?.last || null;
+  saveResins(); renderResinSelect();
+  $('sliceInfo').innerHTML = st?.info || '';
+  $('btnSaveCtb').disabled = $('btnSend').disabled = !last;
+  updateSummary();
+  ctx && ctx.sliced && ctx.sliced();
+}
+export const resinName = (i) => (resins[i] || resins[0]).name;
+
+// ---------------- right panel ----------------
+const fmtTime = (s) => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
+const kv = (rows) => rows.map((r) => (r === '-' ? '<i class="sep"></i>' : `<span class="k">${r[0]}</span><span class="v${r[2] ? ' big' : ''}">${r[1]}</span>`)).join('');
+function estimateTime(r, nLayers) {
+  const B = Math.min(r.bottomCount, nLayers), T = Math.min(r.transitionCount, Math.max(0, nLayers - B));
+  let t = B * layerSeconds(r, true) + (nLayers - B) * layerSeconds(r, false);
+  for (let i = 0; i < T; i++) t += ((r.bottomExposure - r.exposure) * (T - i)) / (T + 1);
+  return t;
+}
+export function updateSummary() {
+  if (!ctx) return;
+  const m = ctx.machine(), r = currentResin();
+  $('infoPrinter').innerHTML = kv([['Model', `<b>${m.name}</b>`], ['LCD', `${m.resX} × ${m.resY} px`], ['Build volume', `${m.w} × ${m.d} × ${m.h} mm`],
+    ['Pixel', `${((m.w / m.resX) * 1000).toFixed(1)} × ${((m.d / m.resY) * 1000).toFixed(1)} µm`]]);
+  $('infoJob').innerHTML = kv([['Layer height', `${r.layerHeight} mm`], ['Exposure', `${r.exposure} s`], ['Bottom', `${r.bottomCount} × ${r.bottomExposure} s`],
+    ['Transition', `${r.transitionCount} layers`], ['Lift (normal)', `${+(r.nLiftH1 + r.nLiftH2).toFixed(2)} mm`]]);
+  const cost = (g) => (r.pricePerKg ? `${((g / 1000) * r.pricePerKg).toFixed(2)}` : '<span class="dim">set price in resin settings</span>');
+  if (last && last.stats) {
+    const st = last.stats;
+    $('sumKind').textContent = '(sliced)';
+    $('summary').innerHTML = kv([['Print time', fmtTime(st.printTime), 1], ['Resin', `${st.volumeMl.toFixed(1)} ml`, 1], ['Weight', `${st.grams.toFixed(0)} g`],
+      ['Cost', cost(st.grams)], '-', ['Layers', st.layers], ['Height', `${st.heightMm.toFixed(1)} mm`], ['Models', st.models], ['File', `${(last.blob.size / 1048576).toFixed(1)} MB`]]);
+    return;
+  }
+  const ex = ctx.expo && ctx.expo();
+  if (ex) {
+    $('sumKind').textContent = '(exposure test)';
+    $('summary').innerHTML = kv([['Cells', ex.times.length], ['Times', `${Math.min(...ex.times)}–${Math.max(...ex.times)} s`], ['Testing', ex.test === 'bottom' ? 'bottom exposure' : 'normal exposure'],
+      ['Height', `${ex.height} mm`], '-', ['File', '<span class="dim">click Slice to build</span>']]);
+    return;
+  }
+  const sm = ctx.summary();
+  $('sumKind').textContent = sm.count ? '(estimate – slice for exact)' : '';
+  if (!sm.count) { $('summary').innerHTML = '<span class="dim" style="grid-column:1/-1">Nothing on the plate yet.</span>'; return; }
+  const nL = Math.max(1, Math.ceil(sm.maxH / r.layerHeight - 1e-6));
+  const g = sm.volumeMl * r.density;
+  $('summary').innerHTML = kv([['Print time', '≈ ' + fmtTime(estimateTime(r, nL)), 1], ['Resin', `≈ ${sm.volumeMl.toFixed(1)} ml`, 1], ['Weight', `≈ ${g.toFixed(0)} g`],
+    ['Cost', cost(g)], '-', ['Layers', nL], ['Height', sm.maxH > m.h ? `<span class="warn">${sm.maxH.toFixed(1)} mm – taller than the printer (${m.h} mm)!</span>` : `${sm.maxH.toFixed(1)} mm`], ['Models', `${sm.count}${sm.bad ? ` <span class="warn">(${sm.bad} red)</span>` : ''}`]]);
+}
+
+export const runSlice = () => slice();
+async function slice() {
+  if (ctx.expo && ctx.expo()) return generateExpo(ctx.expo());
+  if (slicing) { cancel = true; return; }
+  const meshes = ctx.meshes();
+  if (!meshes.length) { alert('Nothing on the plate to slice.'); return; }
+  if (ctx.hasBad() && !confirm('Some models are red (overlap, plate edge or dead zone). Slice anyway?')) return;
+  const m = ctx.machine();
+  const tall = ctx.summary().maxH;
+  if (tall > m.h && !confirm(`The tallest model is ${tall.toFixed(1)} mm but the printer's build height is ${m.h} mm. Slice anyway?`)) return;
+  const r = currentResin();
+  slicing = true; cancel = false;
+  $('btnSlice').textContent = 'Cancel slicing';
+  $('btnSaveCtb').disabled = $('btnSend').disabled = true;
+  const t0 = performance.now();
+  try {
+    const res = await sliceModels(ctx.renderer, meshes, { resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d, layerHeight: r.layerHeight, hollow: ctx.hollow ? ctx.hollow() : null },
+      (i, n) => { $('sliceInfo').textContent = `Slicing layer ${i} / ${n}…`; }, () => cancel);
+    const B = r.bottomCount, T = r.transitionCount;
+    const bottom = { liftH1: r.bLiftH1, liftS1: r.bLiftS1, liftH2: r.bLiftH2, liftS2: r.bLiftS2, retS1: r.bRetS1, retH2: r.bRetH2, retS2: r.bRetS2 };
+    const normal = { liftH1: r.nLiftH1, liftS1: r.nLiftS1, liftH2: r.nLiftH2, liftS2: r.nLiftS2, retS1: r.nRetS1, retH2: r.nRetH2, retS2: r.nRetS2 };
+    let printTime = 0;
+    const layers = res.layers.map((L, i) => {
+      const isB = i < B;
+      let exposure = isB ? r.bottomExposure : r.exposure;
+      if (!isB && i < B + T) exposure = r.bottomExposure - ((r.bottomExposure - r.exposure) * (i - B + 1)) / (T + 1);
+      exposure = Math.round(exposure * 100) / 100;
+      printTime += layerSeconds(r, isB) - (isB ? r.bottomExposure : r.exposure) + exposure;
+      return {
+        z: Math.round((i + 1) * r.layerHeight * 10000) / 10000, exposure, pwm: isB ? r.bottomPwm : r.pwm, ...(isB ? bottom : normal),
+        waitBefore: isB ? r.bottomWaitBefore : r.waitBefore, waitAfterCure: isB ? r.bottomWaitAfterCure : r.waitAfterCure,
+        waitAfterLift: isB ? r.bottomWaitAfterLift : r.waitAfterLift, rle: L.rle,
+      };
+    });
+    const grams = res.volumeMl * r.density;
+    const blob = buildCTB({
+      resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d, bedZ: m.h || 235, layerHeight: r.layerHeight, machineName: 'default', layers,
+      bottomCount: B, transitionCount: T, exposure: r.exposure, bottomExposure: r.bottomExposure, lightPWM: r.pwm, bottomPWM: r.bottomPwm,
+      bottom, normal, waitBefore: r.waitBefore, waitAfterCure: r.waitAfterCure, waitAfterLift: r.waitAfterLift,
+      volumeMl: res.volumeMl, weightG: grams, cost: (grams / 1000) * r.pricePerKg, printTime, density: r.density,
+      previewLarge: thumbnail(400, 300), previewSmall: thumbnail(200, 125),
+    });
+    const d = new Date(), p2 = (x) => String(x).padStart(2, '0');
+    const nModels = ctx.summary().count;
+    const name = `plate_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}_${nModels}pcs.ctb`;
+    const h = Math.floor(printTime / 3600), mi = Math.round((printTime % 3600) / 60);
+    last = { blob, name, resX: m.resX, resY: m.resY,
+      preview: { rles: res.layers.map((L) => L.rle), win: res.win, layerHeight: r.layerHeight, resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d },
+      stats: { printTime, volumeMl: res.volumeMl, grams, layers: layers.length, heightMm: layers.length * r.layerHeight, models: nModels } };
+    $('sliceInfo').innerHTML = `✅ Sliced in ${((performance.now() - t0) / 1000).toFixed(0)} s (${h} h ${mi} min print)${res.holes ? `, ${res.holes} drain hole(s)` : ''}. <span class="dim">${m.name} · ${r.name}</span>`;
+    $('btnSaveCtb').disabled = false; $('btnSend').disabled = false;
+    updateSummary();
+    ctx.sliced && ctx.sliced();
+  } catch (e) {
+    $('sliceInfo').textContent = e.message === 'cancelled' ? 'Slicing cancelled.' : 'Slicing failed: ' + e.message;
+    if (e.message !== 'cancelled') console.error(e);
+  } finally {
+    slicing = false;
+    $('btnSlice').textContent = 'Slice';
+  }
+}
+
+// Save .ctb: encrypted CTB (what ChituBox writes and newer firmware such as Phrozen's requires)
+// when the helper + UVtools are available, otherwise plain CTB.
+async function saveCtb() {
+  if (!last) return;
+  let blob = last.blob, note = '';
+  if ((await checkHelper()) && (await getCaps()).uvtools) {
+    $('btnSaveCtb').disabled = true; const old = $('btnSaveCtb').textContent; $('btnSaveCtb').textContent = 'Encrypting…';
+    try {
+      const r = await fetch('/api/convert?fmt=ctbenc', { method: 'POST', body: last.blob });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'conversion failed');
+      blob = await r.blob();
+    } catch (e) { note = e.message; }
+    $('btnSaveCtb').textContent = old; $('btnSaveCtb').disabled = false;
+  } else note = 'no UVtools';
+  if (note) alert(`Saved as plain CTB (${note}). Newer printers such as the Phrozen Revo only accept encrypted CTB: open ArchNest from the installed app and install UVtools (free) to get it.`);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = last.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+let capsCache = null;
+async function getCaps() {
+  if (!capsCache) capsCache = await fetch('/api/caps').then((r) => r.json()).catch(() => ({}));
+  return capsCache;
+}
+
+// ---------------- send to printer ----------------
+let helperOk = false;
+async function checkHelper() {
+  if (location.protocol === 'file:') return false;
+  try { const r = await fetch('/api/ping'); helperOk = r.ok; } catch { helperOk = false; }
+  return helperOk;
+}
+function sendFormat(p) {
+  // file type the printer wants: CTB when it accepts it (or does not say), else its first listed type.
+  // SDCP (newer CBD) boards get encrypted CTB, as ChituBox sends; plain CTB shows greyed out on them.
+  const f = (p.formats || []).map((x) => String(x).toLowerCase());
+  if (!f.length || f.includes('ctb')) return p.proto === 'legacy' ? 'ctb' : 'ctbenc';
+  return f[0];
+}
+function renderNetList() {
+  const sel = $('sendPrinter');
+  sel.innerHTML = '';
+  if (!netPrinters.length) sel.add(new Option('No printers yet – click "Find printers"', '-1'));
+  netPrinters.forEach((p, i) => {
+    const match = !last || !p.resX || (p.resX === last.resX && p.resY === last.resY);
+    const fmt = sendFormat(p);
+    sel.add(new Option(`${p.online === false ? '⚪ offline · ' : p.online ? '🟢 ' : ''}${p.name} (${p.ip})` +
+      `${p.proto === 'legacy' ? ' · ChiTu WiFi' : ''}${fmt !== 'ctb' && fmt !== 'ctbenc' ? ` · needs .${fmt}` : ''}${match ? '' : ' – different resolution!'}`, String(i)));
+  });
+  let firstMatch = netPrinters.findIndex((p) => p.online && last && p.resX === last.resX && p.resY === last.resY);
+  if (firstMatch < 0) firstMatch = netPrinters.findIndex((p) => last && p.resX === last.resX && p.resY === last.resY);
+  if (firstMatch >= 0) sel.value = String(firstMatch);
+}
+async function openSend() {
+  if (!last) return;
+  $('sendName').value = last.name;
+  $('sendLog').textContent = '';
+  $('sendBar').style.width = '0';
+  renderNetList();
+  $('sendModal').classList.add('show');
+  if (await checkHelper()) { await discoverPrinters(); $('btnDoSend').disabled = false; return; }
+  $('sendLog').innerHTML = 'Network sending needs the local helper. Close this page and open the app with <b>Start Teeth Arranger.bat</b>. You can still use <b>Save .ctb</b> and copy it to a USB stick.';
+  $('btnDoSend').disabled = true;
+}
+// merge one discovery answer into the saved list; returns the entry
+function mergePrinter(j) {
+  const D = j.Data, A = j.attributes || {};
+  const ip = D.MainboardIP;
+  const ex = netPrinters.find((p) => p.mb && p.mb === D.MainboardID) || netPrinters.find((p) => p.ip === ip);
+  const [rx, ry] = String(A.Resolution || '').split(/x/i).map(Number);
+  const [bx, by, bz] = String(A.XYZsize || '').split(/x/i).map(Number);
+  const entry = {
+    name: D.Name && D.MachineName && D.Name !== D.MachineName ? `${D.Name} – ${D.MachineName}` : (D.MachineName || D.Name || ip),
+    model: D.MachineName || '', brand: D.BrandName || '', ip, proto: j.proto || 'sdcp', id: j.Id || '', mb: D.MainboardID || '',
+    resX: rx || ex?.resX || 0, resY: ry || ex?.resY || 0, formats: A.SupportFileType || ex?.formats || [], online: true,
+  };
+  if (ex) Object.assign(ex, entry); else netPrinters.push(entry);
+  // a printer that reports its LCD + plate size can be added to the Printer list for slicing
+  if (rx && ry && bx && by && ctx.addPrinter) ctx.addPrinter({ name: D.MachineName || entry.name, resX: rx, resY: ry, w: bx, d: by, h: bz || 0 }, 'network');
+  return ex || entry;
+}
+async function discoverPrinters() {
+  if (!(await checkHelper())) { $('sendLog').textContent = 'Local helper not running.'; return; }
+  $('sendLog').textContent = 'Searching the network…';
+  const list = await (await fetch('/api/discover')).json();
+  const seen = new Set(list.map(mergePrinter));
+  netPrinters.forEach((p) => (p.online = seen.has(p)));
+  saveNet(); renderNetList();
+  $('sendLog').textContent = list.length ? `Found ${list.length} printer(s).` :
+    'No printers answered. Check they are on and on the same Wi-Fi/LAN, or use "Add by IP" (some routers block broadcasts).';
+}
+async function addByIp() {
+  if (!(await checkHelper())) { $('sendLog').textContent = 'Local helper not running.'; return; }
+  const ip = ((await askText('Printer IP address (shown in the printer\'s network settings)')) || '').trim();
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return;
+  $('sendLog').textContent = `Asking ${ip}…`;
+  const r = await fetch('/api/identify?ip=' + encodeURIComponent(ip));
+  const j = await r.json();
+  if (!r.ok) { $('sendLog').textContent = `${j.error} Only ChiTu-board printers (SDCP or ChiTu WiFi) can be reached this way.`; return; }
+  const p = mergePrinter(j[0]);
+  saveNet(); renderNetList(); $('sendPrinter').value = String(netPrinters.indexOf(p));
+  $('sendLog').textContent = `Added ${p.name}.`;
+}
+function forgetPrinter() {
+  const i = +$('sendPrinter').value;
+  if (!netPrinters[i] || !confirm(`Remove ${netPrinters[i].name} from this list?`)) return;
+  netPrinters.splice(i, 1); saveNet(); renderNetList();
+}
+async function doSend() {
+  const p = netPrinters[+$('sendPrinter').value];
+  if (!p || !last) return;
+  if (p.resX && (p.resX !== last.resX || p.resY !== last.resY)) { alert(`This file was sliced for ${last.resX}×${last.resY} but ${p.name} is ${p.resX}×${p.resY}. Pick the matching printer in the Printer box and slice again.`); return; }
+  let fmt = sendFormat(p);
+  if (fmt !== 'ctb' && !(await getCaps()).uvtools) {
+    if (fmt === 'ctbenc') {
+      if (!confirm(`${p.name} most likely needs encrypted CTB files (plain CTB shows greyed out on the printer). ArchNest makes them with UVtools, which is not installed.
+
+Send plain CTB anyway?`)) return;
+      fmt = 'ctb';
+    } else { alert(`${p.name} only accepts .${fmt} files. Install UVtools (free) so the app can convert the file, then try again.`); return; }
+  }
+  let name = ($('sendName').value.trim() || last.name).replace(/\.[^.]+$/, '') + '.' + (fmt === 'ctbenc' ? 'ctb' : fmt);
+  const start = $('sendStart').checked;
+  if (start && !confirm(`Upload and START printing "${name}" on ${p.name} now?\n\nMake sure the vat has resin and the build plate is clean.`)) return;
+  $('btnDoSend').disabled = true;
+  const log = (t) => { $('sendLog').textContent = t; };
+  try {
+    const qs = new URLSearchParams({ ip: p.ip, id: p.id || '', mb: p.mb || '', proto: p.proto || 'sdcp', fmt, name, start: start ? '1' : '0' });
+    const res = await fetch('/api/send?' + qs, { method: 'POST', body: last.blob });
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let k;
+      while ((k = buf.indexOf('\n')) >= 0) {
+        const m = JSON.parse(buf.slice(0, k)); buf = buf.slice(k + 1);
+        if (m.step === 'upload') { $('sendBar').style.width = `${(100 * m.done) / m.total}%`; log(`Uploading… ${(m.done / 1048576).toFixed(1)} / ${(m.total / 1048576).toFixed(1)} MB`); }
+        else if (m.step === 'error') log('❌ ' + m.msg);
+        else if (m.step === 'done') log(start ? '✅ Uploaded and print started.' : `✅ Uploaded "${name}" to ${p.name}. Start it from the printer screen.`);
+        else if (m.msg) log(m.msg);
+      }
+    }
+  } catch (e) { log('❌ ' + e.message); }
+  $('btnDoSend').disabled = false;
+}
+
+// ---------------- import ----------------
+async function readSettingsFile(file) {
+  const name = file.name, ext = name.split('.').pop().toLowerCase();
+  const buf = await file.arrayBuffer();
+  if (ext === 'json') {
+    const j = JSON.parse(new TextDecoder().decode(buf));
+    const list = Array.isArray(j) ? j : [j];
+    return list.map((p) => ({ profile: { ...DEFAULT_RESIN, ...p, name: p.name || name }, machine: null, source: 'Exported profile' }));
+  }
+  if (['cfg', 'txt', 'cfgx'].includes(ext) || buf.byteLength < 200000) {
+    const text = new TextDecoder().decode(buf);
+    const rx = parseChituCfgx(text, name);
+    if (rx) return rx;
+    const r = parseChituCfg(text, name);
+    if (r) return [r];
+  }
+  if (['ctb', 'cbddlp', 'photon'].includes(ext)) {
+    const r = parseCtb(buf, name);
+    if (r) return [r];
+  }
+  // everything else (and encrypted CTB): ask UVtools through the local helper
+  if (!(await checkHelper())) throw new Error(`To import .${ext} files, open the app with "Start Teeth Arranger.bat" (it uses UVtools to read the file).`);
+  const res = await fetch('/api/inspect?name=' + encodeURIComponent(name), { method: 'POST', body: buf });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j.error || 'Could not read the file');
+  return [fromUVtoolsProps(j, name)];
+}
+
+async function importFile(file) {
+  let results;
+  const old = $('sliceInfo').innerHTML;
+  $('sliceInfo').textContent = `Reading ${file.name}…`;
+  try { results = await readSettingsFile(file); }
+  catch (e) { $('sliceInfo').innerHTML = old; alert(`Could not import ${file.name}:\n${e.message}`); return; }
+  $('sliceInfo').innerHTML = old;
+  for (const r of results) {
+    const p = { ...DEFAULT_RESIN, ...r.profile };
+    for (const k of Object.keys(DEFAULT_RESIN)) if (typeof DEFAULT_RESIN[k] === 'number' && !Number.isFinite(+p[k])) p[k] = DEFAULT_RESIN[k];
+    if (resins.some((x) => x.name === p.name)) p.name += ' (imported)';
+    resins.push(p);
+    resinIdx = resins.length - 1;
+    let note = `Imported from ${file.name} (${r.source}). Check the values, then Save.`;
+    if (r.machine && r.machine.resX && ctx.addPrinter) {
+      const added = ctx.addPrinter(r.machine, file.name);
+      if (added) note += ` Printer "${added}" was added to the printer list.`;
+    }
+    saveResins(); renderResinSelect(); invalidate();
+    openResinPage(note);
+  }
+}
+
+// ---------------- init ----------------
+export function initPrint(c) {
+  ctx = c;
+  renderResinSelect();
+  $('resinSel').onchange = () => { resinIdx = +$('resinSel').value; saveResins(); invalidate(); ctx.changed && ctx.changed(); };
+  $('btnResin').onclick = openResinPage;
+  $('btnResinSave').onclick = () => { resins[resinIdx] = readForm(); saveResins(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate(); };
+  $('btnResinNew').onclick = () => {
+    const v = readForm();
+    if (resins.some((r) => r.name === v.name)) v.name += ' (copy)';
+    resins.push(v); resinIdx = resins.length - 1; saveResins(); renderResinSelect(); openResinPage('Saved as a new profile.'); invalidate();
+  };
+  $('btnResinAdd').onclick = () => {
+    resins.push({ ...structuredClone(DEFAULT_RESIN), name: `New resin ${resins.length + 1}` });
+    resinIdx = resins.length - 1; saveResins(); renderResinSelect(); invalidate();
+    openResinPage('New profile with default values. Rename it and set your resin\'s exposure and lift settings.');
+    setTimeout(() => { $('rf_name').focus(); $('rf_name').select(); }, 50);
+  };
+  $('btnResinExport').onclick = () => {
+    const v = readForm();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ teethArrangerResin: 1, ...v }, null, 2)], { type: 'application/json' }));
+    a.download = v.name.replace(/[\\/:*?"<>|]/g, '_') + '.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  $('btnResinImport').onclick = () => $('resinFile').click();
+  $('resinFile').onchange = async (e) => { const files = [...e.target.files]; e.target.value = ''; for (const f of files) await importFile(f); };
+  $('btnResinDel').onclick = () => {
+    if (resins.length < 2) { alert('Keep at least one profile.'); return; }
+    if (!confirm(`Delete profile "${resins[resinIdx].name}"?`)) return;
+    resins.splice(resinIdx, 1); resinIdx = 0; saveResins(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate();
+  };
+  $('btnResinReset').onclick = () => { const n = $('rf_name').value; resins[resinIdx] = { ...structuredClone(DEFAULT_RESIN), name: n }; openResinPage(); };
+  document.querySelectorAll('.modal .close').forEach((b) => (b.onclick = () => b.closest('.modal').classList.remove('show')));
+  $('btnSlice').onclick = slice;
+  $('btnSaveCtb').onclick = saveCtb;
+  $('btnSend').onclick = openSend;
+  $('btnDiscover').onclick = discoverPrinters;
+  $('btnAddIp').onclick = addByIp;
+  $('btnForget').onclick = forgetPrinter;
+  $('btnDoSend').onclick = doSend;
+  initExposure();
+  checkHelper();
+  updateSummary();
+}
+
+// ---------------- exposure test ----------------
+let expoTimes = [];
+function readExpo() {
+  const t0 = parseFloat($('ex_start').value), st = parseFloat($('ex_step').value), n = Math.max(2, Math.min(20, parseInt($('ex_count').value) || 8));
+  expoTimes = Array.from({ length: n }, (_, i) => Math.round((t0 + i * st) * 100) / 100).filter((t) => t > 0);
+  $('ex_times').textContent = 'Times: ' + expoTimes.map((t) => t + ' s').join(', ');
+  $('ex_best').innerHTML = expoTimes.map((t) => `<option value="${t}">${t} s</option>`).join('');
+  try { drawPlan($('ex_plan'), ctx.machine(), expoTimes, ctx.dead()); $('ex_info').textContent = ''; $('btnExpoMake').disabled = false; }
+  catch (e) { $('ex_info').innerHTML = `<span class="warn">${e.message}</span>`; $('btnExpoMake').disabled = true; }
+}
+function openExpo() {
+  const r = currentResin(), bottom = $('ex_test').value === 'bottom';
+  if (!$('ex_start').value || openExpo.lastTest !== $('ex_test').value) {
+    const base = bottom ? r.bottomExposure : r.exposure;
+    const step = bottom ? Math.max(2, Math.round(base / 8)) : Math.max(0.2, Math.round(base * 0.15 * 10) / 10);
+    $('ex_start').value = Math.max(bottom ? 1 : 0.5, Math.round((base - 3 * step) * 10) / 10);
+    $('ex_step').value = step;
+    if (!$('ex_count').value) $('ex_count').value = 8;
+    if (!$('ex_height').value) $('ex_height').value = 4;
+    openExpo.lastTest = $('ex_test').value;
+  }
+  readExpo();
+  $('expoModal').classList.add('show');
+}
+// "Create test print": opens a new tab showing the test cells on the plate, then builds the file
+async function makeExpo() {
+  const params = { times: expoTimes.slice(), test: $('ex_test').value, height: parseFloat($('ex_height').value) || 4 };
+  $('expoModal').classList.remove('show');
+  ctx.newExpoBuild(params);
+  await generateExpo(params);
+}
+// build the exposure test file for the current (exposure test) tab
+async function generateExpo(params) {
+  if (slicing) return;
+  const m = ctx.machine(), r = currentResin(), { test } = params;
+  const ts = [...params.times].sort((x, y) => x - y), range = `${ts[0]}–${ts[ts.length - 1]} s`;
+  slicing = true;
+  $('btnSlice').disabled = true; $('btnSaveCtb').disabled = $('btnSend').disabled = true;
+  try {
+    const res = await buildExposureTest({ machine: m, resin: r, times: params.times, test, height: params.height, dead: ctx.dead(), layerSeconds },
+      (i, n) => { $('sliceInfo').textContent = `Building exposure test: layer ${i} / ${n}…`; });
+    const safe = r.name.replace(/[^\w.-]+/g, '_').slice(0, 40);
+    last = { blob: res.blob, name: `exposure_test_${test}_${ts[0]}-${ts[ts.length - 1]}s_${safe}.ctb`, resX: m.resX, resY: m.resY,
+      stats: { printTime: res.printTime, volumeMl: res.volumeMl, grams: res.grams, layers: res.layers, heightMm: res.heightMm, models: `${res.cells.length} test cells` } };
+    $('sliceInfo').innerHTML = `✅ Exposure test ready (${test} exposure, ${range}). Use <b>Save .ctb</b> or <b>Send to printer…</b>.<br>` +
+      `<span class="dim">Needs a printer that follows per-layer settings (ChiTu boards with CTB v4/v5 do). If every cell looks the same, your printer ignores them.</span>`;
+    $('btnSaveCtb').disabled = $('btnSend').disabled = false;
+    updateSummary();
+  } catch (e) { $('sliceInfo').innerHTML = `<span class="warn">Exposure test failed: ${e.message}</span>`; console.error(e); }
+  slicing = false;
+  $('btnSlice').disabled = false;
+}
+function initExposure() {
+  $('btnExpo').onclick = openExpo;
+  for (const id of ['ex_start', 'ex_step', 'ex_count', 'ex_height']) $(id).oninput = readExpo;
+  $('ex_test').onchange = openExpo;
+  $('btnExpoMake').onclick = makeExpo;
+  $('btnExpoApply').onclick = () => {
+    const t = parseFloat($('ex_best').value); if (!t) return;
+    const bottom = $('ex_test').value === 'bottom';
+    const r = resins[resinIdx];
+    if (!confirm(`Set ${bottom ? 'bottom exposure' : 'exposure'} of "${r.name}" to ${t} s?`)) return;
+    r[bottom ? 'bottomExposure' : 'exposure'] = t; saveResins(); invalidate();
+    $('ex_info').textContent = `Saved: ${r.name} now uses ${t} s.`;
+  };
+}

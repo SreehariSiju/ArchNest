@@ -1,0 +1,284 @@
+<p align="center">
+  <img src="docs/img/logo.png" width="112" alt="ArchNest logo">
+</p>
+
+<h1 align="center">ArchNest</h1>
+
+<p align="center">
+  <b>A resin slicer built for dental labs.</b><br>
+  Pack dental arches tightly on the build plate, add supports, hollow them, and slice straight to a print file for Phrozen and other ChiTu-based LCD printers.
+</p>
+
+<p align="center">
+  <a href="https://github.com/SreehariSiju/ArchNest/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/SreehariSiju/ArchNest?label=download&color=2f6fd6"></a>
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2f6fd6">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-x64-2f6fd6">
+  <img alt="License" src="https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey">
+</p>
+
+<p align="center">
+  <img src="docs/img/arrange.png" alt="Twelve dental arches auto-arranged on a Phrozen Sonic Mighty Revo build plate">
+</p>
+
+---
+
+## Contents
+
+- [Why ArchNest](#why-archnest)
+- [Download and install](#download-and-install)
+- [Quick start](#quick-start)
+- [Features](#features)
+  - [Printer and job settings](#printer-and-job-settings)
+  - [Models](#models)
+  - [Tool strip](#tool-strip)
+  - [Moving models by hand](#moving-models-by-hand)
+  - [Collision checks](#collision-checks)
+  - [Slicing and the layer view](#slicing-and-the-layer-view)
+  - [Saving and sending to the printer](#saving-and-sending-to-the-printer)
+  - [Build tabs](#build-tabs)
+  - [Light and dark mode](#light-and-dark-mode)
+- [Keyboard and mouse](#keyboard-and-mouse)
+- [Supported printers and files](#supported-printers-and-files)
+- [Tips for faster prints](#tips-for-faster-prints)
+- [FAQ](#faq)
+- [License](#license)
+
+---
+
+## Why ArchNest
+
+General-purpose slicers treat every model the same. A dental lab prints the same kind of part all day: upper and lower arches, aligner models, and study models. Getting more of them onto each plate saves real time and resin.
+
+ArchNest does that one job well:
+
+- **Fits more arches per plate.** The auto-arranger rotates and nests arches into each other's curves instead of placing boxes side by side.
+- **Comes with dental support presets.** Light, heavy, hollow-shell and aligner presets, with tree supports and mini rafts.
+- **Slices itself.** It writes the `.ctb` print file directly, so you don't need a second program.
+- **Shows problems before you print.** Models that touch, hang over the edge or sit on a damaged LCD spot turn red. Raft bases that sit on the plate turn green.
+
+## Download and install
+
+Get the latest version from the **[Releases page](https://github.com/SreehariSiju/ArchNest/releases/latest)**.
+
+| System | File | How to install |
+| --- | --- | --- |
+| Windows 10 / 11 | `ArchNest-Setup-x.y.z.exe` | Run it and follow the installer. It adds a desktop and Start-menu shortcut. |
+| Windows (no install) | `ArchNest-Portable-x.y.z.exe` | Run it from any folder or a USB stick. |
+| Linux x64 | `ArchNest-x.y.z-linux-x86_64.AppImage` | Make it executable (`chmod +x ArchNest-*.AppImage`) and run it. |
+| Linux x64 | `ArchNest-x.y.z-linux-x64.tar.gz` | Extract it and run `./archnest`. |
+
+> **Windows SmartScreen:** the installer isn't code-signed yet, so Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**.
+>
+> **Ubuntu 24.04 and newer:** if the AppImage closes straight away, start it with `./ArchNest-*.AppImage --no-sandbox`.
+
+**Optional:** install [UVtools](https://github.com/sn4k3/UVtools) (free) if your printer needs encrypted `.ctb` files or another format such as `.goo`, `.prz` or `.pwmx`. ArchNest finds it automatically.
+
+## Quick start
+
+1. Pick your **printer** and **resin profile** on the left.
+2. Drag your STL files onto the plate. You can also drop a `.zip`, or drag files straight out of WinRAR or 7-Zip.
+3. Click **Arrange** in the tool strip. The arches are nested onto the plate.
+4. Optional: add **Supports**, **Cut** the bases flat, or **Hollow** the models.
+5. Click **Slice**. Check the layers with the slider on the right.
+6. Click **Save .ctb**, or **Send to printer…** to upload over the network.
+
+---
+
+## Features
+
+### Printer and job settings
+
+The left panel holds everything about *how* you print.
+
+**Printer**
+- Built-in profiles for the **Phrozen Sonic Mighty Revo 16K** and **14K**, plus a **Custom printer** with your own resolution and build size.
+- Importing a print file or profile from another printer adds that printer to the list automatically.
+- Shows the LCD resolution, build volume and pixel size.
+
+**Job settings (resin profiles)**
+- Save as many resin profiles as you like, and switch between them in one click.
+- **Settings…** opens the full profile:
+
+| Group | Settings |
+| --- | --- |
+| Basic | Layer height, bottom layer count, transition layers, exposure time, bottom exposure time, light intensity (PWM), bottom light intensity |
+| Bottom layers: lift and retract | Two-stage lift (distance and speed for each stage), two-stage retract, wait before exposure, wait after exposure, wait after lift |
+| Normal layers: lift and retract | The same as for bottom layers |
+| Resin | Density (for the weight estimate) and price per kg (for the cost estimate) |
+
+- **Import…** reads your existing settings from:
+  - ChiTuBox profiles: `.cfgx` (ChiTuBox 2) and `.cfg`
+  - Sliced files: `.ctb`, plus `.prz`, `.goo`, `.pwmx` and others when UVtools is installed
+  - ArchNest `.json` exports
+- **Export…** saves a profile as `.json` to share with another PC.
+
+**Export STL.** Saves the whole arranged plate as one STL, in case you'd rather slice in ChiTuBox. It also tells you the X/Y offset to type in ChiTuBox if that program re-centres the plate.
+
+<p align="center"><img src="docs/img/resin.png" width="85%" alt="Resin settings window"></p>
+
+### Models
+
+The right panel lists everything on the plate.
+
+- **Add STL files…**, or drag and drop STL and ZIP files.
+- **Lay flat on import:** turns each model so its largest flat face is down.
+- **Auto-arrange after import:** runs Arrange as soon as files are added.
+- Each model has a status dot: **green** means fine, **red** means there's a problem (see [Collision checks](#collision-checks)). Click a name to select that model, or ✕ to remove it.
+- **Summary:** print time, resin volume, weight, cost, layer count, height and number of models. It shows an estimate before slicing and exact values after.
+
+### Tool strip
+
+The buttons at the top left of the 3D view open each tool's panel.
+
+#### Cut (flatten base)
+Cuts the bottom off models so the base is flat and the print is shorter. The parts touching the plate show **green**; cut until the whole base is green.
+- **Cut height** in mm.
+- **Cut selected**, **Cut all** and **Reset** (undo the cut).
+
+#### Supports
+<p align="center"><img src="docs/img/supports.png" width="85%" alt="Supports panel with tree supports and mini rafts"></p>
+
+- **Dental presets:** *Hollow shell / tilted arch*, *Small or thin model (light)*, *Full solid arch on supports (heavy)* and *Aligner model (tilted, few marks)*.
+- **Tilt front up:** tips the front teeth up by a set angle, so each layer has a smaller cross-section and peels off the screen more gently.
+- **Touchpoint placement**
+  - *Auto*: supports go under every downward-facing surface flatter than the overhang angle, plus any islands found in the sliced layers.
+  - *Manual*: click on a model to add a support, and click a support to remove it.
+- **Touchpoints:** tip size, tip length, density (spacing), overhang angle, and whether supports may stand on lower parts of the model.
+- **Pillars:** *Classic* or *Tree (branching)* structure, tree merge distance, pillar diameter, bottom diameter, height above plate, and cross bracing (width and height).
+- **Rafts:** *None*, *Mini rafts* or *Full raft*, with raft thickness, height above raft, and raft radius.
+- **Show unsupported overhangs in red:** marks areas that still need support.
+- Changing structure settings updates existing supports straight away.
+
+#### Hollow
+Saves resin on solid models.
+- **Mode:** *Solid*, *Hollow, open base* (an open shell, the usual choice for dental models) or *Hollow + drain holes*.
+- **Wall thickness** and **drain hole diameter**.
+- **Apply hollow** sets the mode for the current build. The models are hollowed when you click Slice.
+
+<p align="center"><img src="docs/img/hollow.png" width="85%" alt="Hollow panel"></p>
+
+#### Arrange
+- **Gap** between models and **Edge** margin around the plate, in mm.
+- **Rotation step** (5° to 90°) and **Precision** (0.5 mm, or 1 mm for speed).
+- **Arrange** nests every model onto the plate. Models that don't fit are parked to the right of the plate.
+- **Squeeze more** keeps trying different layouts for about 15 seconds and keeps the one that fits the most arches.
+
+#### Calibrate (resin exposure test)
+Prints a set of small test cells in one job, each with a different exposure time, so you can find the right setting for a new resin.
+- Test *normal* or *bottom* exposure, with a start time, a step and the number of cells.
+- Each cell has its time printed on it, plus pillars, holes, walls and a gap comb, so you can judge detail at a glance.
+- After printing, pick the best cell and **Save to resin profile**.
+
+<p align="center"><img src="docs/img/exposure.png" width="85%" alt="Resin exposure test window"></p>
+
+#### LCD dead (dead zones)
+Got a damaged spot on your LCD? Click **Mark dead zones**, then click those spots on the plate.
+- Each zone has its own radius.
+- **Arrange** keeps models off the zones, and any model sitting on one turns red.
+- **Clear dead zones** removes them all.
+
+### Moving models by hand
+
+- Click to select a model, **Shift+click** to select several, and drag to move them.
+- The toolbar at the bottom has **Rotate ±15°**, **Flip**, **Lay flat**, **Duplicate** and **Delete**.
+- **View cube** (top right): click a face to jump to that view, or click and drag it to turn the plate.
+
+### Collision checks
+
+ArchNest checks the plate all the time and colours models **red** when they:
+- touch or overlap another model, including its raft or support feet;
+- hang over the plate edge;
+- sit on a dead zone.
+
+The status bar says exactly what's wrong, for example *"in red: 2 touching another model, 1 over the plate edge"*. Click **Arrange** to fix it.
+
+Supports and rafts that stand on the build plate show **green**, so you can tell nothing is floating.
+
+### Slicing and the layer view
+
+- **Slice** makes the full print file in seconds, on your graphics card.
+- The **layer slider** on the right lets you step through the print. Where the slider cuts a model, the cut face shows as a **solid yellow fill**, so a solid model never looks hollow.
+- A layer preview shows each layer exactly as the printer's LCD will expose it.
+- After slicing, ArchNest checks every layer for **unsupported islands** (parts that would print in mid-air) and lists them.
+
+<p align="center"><img src="docs/img/layers.png" width="85%" alt="Layer slider with the solid section fill and the LCD layer preview"></p>
+
+### Saving and sending to the printer
+
+- **Save .ctb** writes the print file to disk.
+- **Send to printer…** uploads the file over your local network:
+  - **Find printers** discovers printers on the network automatically, or use **Add by IP**.
+  - Name the file, and optionally **start printing right after upload**.
+  - Warns you if the selected printer's resolution doesn't match the slice.
+  - Converts to the printer's own format (encrypted `.ctb`, `.goo` and so on) through UVtools when needed.
+
+### Build tabs
+
+Work on several plates at once. **+ New build** opens a new tab with its own models, printer, resin profile, hollow setting and slice. Double-click a tab to rename it. Tabs are saved automatically and are still there next time you open ArchNest.
+
+### Light and dark mode
+
+Click the ☀ / ☾ button at the top of the left panel. ArchNest remembers your choice.
+
+<p align="center"><img src="docs/img/light.png" width="85%" alt="ArchNest in light mode"></p>
+
+---
+
+## Keyboard and mouse
+
+| Action | Shortcut |
+| --- | --- |
+| Select / add to selection | Click / Shift+click |
+| Select all | Ctrl+A |
+| Move | Drag a model |
+| Rotate +15° / −15° | R / Shift+R |
+| Flip upside down | F |
+| Lay flat | L |
+| Duplicate | Ctrl+D |
+| Delete | Del |
+| Orbit / pan / zoom | Left-drag empty space / right-drag / mouse wheel |
+| Step through layers | ↑ / ↓ (after slicing) |
+| Cancel / clear selection | Esc |
+
+## Supported printers and files
+
+| | |
+| --- | --- |
+| **Printers** | Phrozen Sonic Mighty Revo 16K and 14K built in. Any ChiTu-board LCD printer through *Custom printer* or by importing one of its files. |
+| **Model input** | `.stl` (binary and ASCII), `.zip` of STLs |
+| **Print output** | `.ctb` directly, and encrypted `.ctb`, `.goo`, `.prz` or `.pwmx` through UVtools |
+| **Settings import** | ChiTuBox `.cfgx` / `.cfg`, `.ctb`, other sliced files through UVtools, ArchNest `.json` |
+| **Model export** | Whole plate as one `.stl` |
+
+## Tips for faster prints
+
+Print time depends on the **height of the tallest model**, not on how many models are on the plate. Each layer takes the same time whether it has 1 arch or 20.
+
+- **Fill the plate.** A full plate prints in the same time as one model.
+- **Group models of similar height.** One tall model sets the time for the whole plate.
+- **Cut bases lower** where you can. Every 1 mm less saves about 10 layers.
+- **Print flat** on the plate when the model allows it. Supports and tilt add height.
+
+## FAQ
+
+**Is ArchNest free?**
+Yes. The release builds are free to download and use, including for commercial lab work. See the [License](#license).
+
+**Does it replace ChiTuBox?**
+For dental plates, yes: it arranges, supports, hollows, slices and sends the file. You can still export the plate as STL and slice it in ChiTuBox if you'd rather.
+
+**Is my data uploaded anywhere?**
+No. Everything runs on your computer. The only network traffic is to printers on your own local network when you use *Send to printer*.
+
+**My printer isn't listed.**
+Choose *Custom printer* and enter its resolution and build size. Or import a file sliced for that printer, and ArchNest adds it to the list.
+
+---
+
+## License
+
+Copyright © 2026 Sreehari Siju. **All rights reserved.**
+
+The source code is here so you can see how ArchNest works; it is **not open source**. You may download and use the official release builds free of charge. You may not copy, modify, redistribute or build on the code without written permission. See [LICENSE](LICENSE) for the full terms.
+
+ArchNest is not a medical device. Always check sliced files before printing.

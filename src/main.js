@@ -1,0 +1,1427 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { parseSTL, buildBinarySTL } from './stl.js';
+import { layFlat, flip, recenter, fixShells } from './geom.js';
+import { request, fire } from './client.js';
+import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice } from './print.js';
+import * as store from './store.js';
+import { askText } from './ask.js';
+import { readZip } from './zip.js';
+import { buildExpoPreview, disposeGroup } from './expoPreview.js';
+import { SUPPORT_DEFAULTS, autoSupportPoints, supportGeometry, liftFor, tipBase } from './supports.js';
+import { smartSupportPoints } from './smartSupports.js';
+
+// ---------------- settings ----------------
+const PRINTERS = {
+  revo16k: { name: 'Phrozen Sonic Mighty Revo 16K', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230 },
+  revo14k: { name: 'Phrozen Sonic Mighty Revo 14K', w: 223.78, d: 126.98, h: 235, resX: 13320, resY: 5120 },
+};
+// printers added by importing other slicers' files
+const userPrinters = JSON.parse(localStorage.getItem('ta.userPrinters') || '{}');
+Object.assign(PRINTERS, userPrinters);
+PRINTERS.custom = { name: 'Custom printer', w: 200, d: 120, h: 200, resX: 15120, resY: 6230 };
+const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3,
+  cutH: 1, hollowWall: 2, hollowMode: 'off', holeD: 3,
+  supTip: 0.4, supTipLen: 1.2, supSpacing: 2.5, supAngle: 45, supInternal: true,
+  supPillar: 1.0, supFoot: 2.0, supLift: 5, supBrace: true, supBraceD: 0.8, supBraceH: 3,
+  raftType: 'mini', raftT: 1.0, raftGap: 3, raftR: 3, supStruct: 'classic', treeDist: 4, tiltDeg: 20 };
+const S = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('ta.settings') || '{}') };
+if (!PRINTERS[S.printer]) S.printer = S.printer === 'revo' ? 'revo14k' : 'revo16k';
+if (S.printer !== 'custom') Object.assign(S, { w: PRINTERS[S.printer].w, d: PRINTERS[S.printer].d, h: PRINTERS[S.printer].h || 235, resX: PRINTERS[S.printer].resX, resY: PRINTERS[S.printer].resY });
+const saveSettings = () => localStorage.setItem('ta.settings', JSON.stringify(S));
+const deadKey = () => `ta.dead.${S.printer}`;
+let dead = JSON.parse(localStorage.getItem(deadKey()) || '[]');
+const saveDead = () => localStorage.setItem(deadKey(), JSON.stringify(dead));
+
+const $ = (id) => document.getElementById(id);
+
+// ---------------- scene ----------------
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, preserveDrawingBuffer: false });
+renderer.localClippingEnabled = true; // models hide what is cut off below the plate
+renderer.setPixelRatio(window.devicePixelRatio);
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+// light / dark mode (the 3D view colours follow the page)
+const THEMES = {
+  dark: { bg: 0x1b1c1f, plate: 0x3a3b40, grid: 0x55575e, border: 0x9a9da5, label: '#9a9da5' },
+  light: { bg: 0xe4e6ea, plate: 0xc9ccd2, grid: 0xaeb2ba, border: 0x6b707a, label: '#4d535e' },
+};
+let theme = localStorage.getItem('ta.theme') === 'light' ? 'light' : 'dark';
+const TH = () => THEMES[theme];
+document.body.classList.toggle('light', theme === 'light');
+scene.background = new THREE.Color(TH().bg);
+THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+const camera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x404048, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-150, -250, 400);
+scene.add(sun);
+const sun2 = new THREE.DirectionalLight(0xffffff, 0.5);
+sun2.position.set(200, 200, 150);
+scene.add(sun2);
+
+const plateGroup = new THREE.Group();
+scene.add(plateGroup);
+const deadGroup = new THREE.Group();
+scene.add(deadGroup);
+const modelGroup = new THREE.Group();
+scene.add(modelGroup);
+const expoGroup = new THREE.Group(); // exposure test cells (display only)
+scene.add(expoGroup);
+
+function textSprite(text) {
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 64;
+  const g = cv.getContext('2d');
+  g.fillStyle = TH().label; g.font = '600 34px Segoe UI, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, 128, 32);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false }));
+  sp.scale.set(32, 8, 1);
+  return sp;
+}
+
+function buildPlate() {
+  plateGroup.clear();
+  const W = S.w, D = S.d;
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: TH().plate, roughness: 0.9 }));
+  plate.position.z = -0.05;
+  plate.name = 'plate';
+  plateGroup.add(plate);
+  const pts = [];
+  for (let x = 0; x <= W / 2; x += 10) for (const s of x ? [1, -1] : [1]) pts.push(s * x, -D / 2, 0, s * x, D / 2, 0);
+  for (let y = 0; y <= D / 2; y += 10) for (const s of y ? [1, -1] : [1]) pts.push(-W / 2, s * y, 0, W / 2, s * y, 0);
+  const grid = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)),
+    new THREE.LineBasicMaterial({ color: TH().grid }));
+  plateGroup.add(grid);
+  const b = [-W / 2, -D / 2, 0, W / 2, -D / 2, 0, W / 2, D / 2, 0, -W / 2, D / 2, 0];
+  const border = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(b, 3)),
+    new THREE.LineBasicMaterial({ color: TH().border }));
+  border.position.z = 0.02;
+  plateGroup.add(border);
+  const front = textSprite('Front');
+  front.position.set(0, -D / 2 - 9, 0);
+  plateGroup.add(front);
+  const ax = new THREE.AxesHelper(18);
+  ax.position.set(-W / 2 - 4, -D / 2 - 4, 0);
+  plateGroup.add(ax);
+}
+
+function buildDead() {
+  deadGroup.clear();
+  for (const z of dead) {
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(z.r, 40), new THREE.MeshBasicMaterial({ color: 0x050505 }));
+    disc.position.set(z.x, z.y, 0.03);
+    deadGroup.add(disc);
+    const rp = [];
+    for (let i = 0; i < 48; i++) { const a = (i / 48) * Math.PI * 2; rp.push(Math.cos(a) * z.r, Math.sin(a) * z.r, 0); }
+    const ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(rp, 3)),
+      new THREE.LineBasicMaterial({ color: 0xe05252 }));
+    ring.position.set(z.x, z.y, 0.04);
+    deadGroup.add(ring);
+  }
+  const ul = $('deadList');
+  ul.innerHTML = '';
+  dead.forEach((z, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="dot" style="background:#000;border:1px solid #e05252"></span><span class="name">X ${z.x.toFixed(1)}, Y ${z.y.toFixed(1)} · r ${z.r} mm</span><span class="x" title="Remove">✕</span>`;
+    li.querySelector('.x').onclick = () => { dead.splice(i, 1); saveDead(); buildDead(); scheduleValidate(); };
+    ul.appendChild(li);
+  });
+}
+
+function resetCamera() {
+  const t = Math.tan((camera.fov * Math.PI) / 360);
+  const dist = Math.max((S.w + 40) / (2 * t * camera.aspect), (S.d + 40) / (2 * t)) * 1.15;
+  camera.position.set(0, -dist * 0.6, dist * 0.8);
+  controls.target.set(0, 0, 0);
+  controls.update();
+}
+
+function resize() {
+  const r = view.getBoundingClientRect();
+  renderer.setSize(r.width, r.height);
+  camera.aspect = r.width / r.height;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+// ---------------- models ----------------
+let nextId = 1;
+const models = []; // {id, name, mesh, pos, ready, bad, off}
+const selected = new Set();
+const COL = { base: 0xb9bcc3, sel: 0x7fb0ff, bad: 0xe05252, off: 0xc06060 }; // green is kept for "flat on the plate"
+
+function colorize() {
+  for (const m of models) {
+    const c = selected.has(m) ? COL.sel : m.bad ? COL.bad : COL.base;
+    if (m.hitU) m.hitU.value = m.bad ? 1 : 0;
+    m.mesh.material.color.setHex(c);
+    m.mesh.material.emissive.setHex(selected.has(m) ? 0x0e1a2e : 0);
+  }
+  renderList();
+  $('toolbar').classList.toggle('show', selected.size > 0);
+}
+
+function makeGeo(pos) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  geo.setAttribute('aSup', new THREE.BufferAttribute(new Float32Array(pos.length / 3), 1)); // 1 = near a support
+  return geo;
+}
+// shared by all model materials: overhang angle, layer preview
+const VIEWU = { overCos: { value: Math.cos(Math.PI / 4) }, showOver: { value: 1 }, sectionOn: { value: 0 } };
+const LAYER_CLIP = new THREE.Plane(new THREE.Vector3(0, 0, -1), 1e6); // layer slider: hide everything above
+// mark the model's vertices that have a support close by (they are no longer shown as overhang)
+function markSupported(m) {
+  const a = m.mesh.geometry.attributes.aSup; if (!a) return;
+  const arr = a.array; arr.fill(0);
+  if (m.sup && m.sup.length) {
+    const R = Math.max(1.2, S.supSpacing * 0.75), cell = R, grid = new Map();
+    const key = (x, y, z) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
+    for (const p of m.sup) { const k = key(p.x, p.y, p.z); (grid.get(k) || grid.set(k, []).get(k)).push(p); }
+    const P = m.pos;
+    for (let v = 0; v < arr.length; v++) {
+      const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
+      const gx = Math.floor(x / cell), gy = Math.floor(y / cell), gz = Math.floor(z / cell);
+      search: for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const l = grid.get(`${gx + dx},${gy + dy},${gz + dz}`);
+        if (l) for (const p of l) if ((p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < R * R) { arr[v] = 1; break search; }
+      }
+    }
+  }
+  a.needsUpdate = true;
+}
+// Model material: everything below the plate (cut off) is clipped away, surfaces within 0.08 mm
+// of the plate are drawn green (= resting flat on it), and the inside seen through a cut is green
+// too, so a cut base shows as a green flat face from below.
+function modelMaterial(m) {
+  const mat = new THREE.MeshStandardMaterial({ color: COL.base, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide });
+  m.clip = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+  m.greenZ = { value: 0.08 };
+  m.hitU = m.hitU || { value: 0 }; // 1 = touches another model
+  mat.clippingPlanes = [m.clip, LAYER_CLIP];
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.greenZ = m.greenZ;
+    sh.uniforms.hitU = m.hitU;
+    Object.assign(sh.uniforms, VIEWU);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vWZ;\nvarying vec3 vWN;\nvarying float vSup;\nattribute float aSup;')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvWN = normalize(mat3(modelMatrix) * objectNormal);\nvSup = aSup;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWZ = (modelMatrix * vec4(transformed, 1.0)).z;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vWZ;\nvarying vec3 vWN;\nvarying float vSup;\nuniform float greenZ, overCos, showOver, sectionOn, hitU;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+bool section = !gl_FrontFacing && sectionOn > 0.5;            // inside, seen where the layer slider cuts
+bool onPlate = !section && (!gl_FrontFacing || vWZ < greenZ); // resting on the plate / cut face
+bool over = gl_FrontFacing && !onPlate && showOver > 0.5 && -vWN.z > overCos && vSup < 0.5; // unsupported overhang
+if (section) diffuseColor.rgb = vec3(0.95, 0.72, 0.22);
+else if (onPlate) diffuseColor.rgb = vec3(0.22, 0.80, 0.40);
+else if (over) diffuseColor.rgb = vec3(0.92, 0.22, 0.22);
+if (hitU > 0.5) diffuseColor.rgb = section ? vec3(1.0, 0.45, 0.35) : vec3(0.95, 0.18, 0.18); // collides with another model`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+if (section) totalEmissiveRadiance += vec3(0.35, 0.25, 0.05);
+else if (onPlate) totalEmissiveRadiance += vec3(0.06, 0.32, 0.13);
+else if (over) totalEmissiveRadiance += vec3(0.22, 0.03, 0.03);
+if (hitU > 0.5) totalEmissiveRadiance += vec3(0.30, 0.02, 0.02);`);
+  };
+  mat.customProgramCacheKey = () => 'archnest-model';
+  return mat;
+}
+// supports: green where they stand on the build plate (raft / feet), red when the model collides
+const SUPU = { plateTop: { value: S.raftType !== 'none' ? S.raftT + 0.02 : 0.35 } }; // supports below this height stand on the plate (raft top)
+function supMaterial(m) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8fb4e8, roughness: 0.6, metalness: 0.0, clippingPlanes: [LAYER_CLIP] });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.hitU = m.hitU;
+    sh.uniforms.plateTop = SUPU.plateTop;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vWZ;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWZ = (modelMatrix * vec4(transformed, 1.0)).z;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vWZ;\nuniform float hitU, plateTop;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+bool plate = vWZ < plateTop;
+if (hitU > 0.5) diffuseColor.rgb = vec3(0.95, 0.30, 0.30);
+else if (plate) diffuseColor.rgb = vec3(0.22, 0.80, 0.40);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+if (hitU > 0.5) totalEmissiveRadiance += vec3(0.25, 0.02, 0.02);
+else if (plate) totalEmissiveRadiance += vec3(0.06, 0.32, 0.13);`);
+  };
+  mat.customProgramCacheKey = () => 'archnest-support';
+  return mat;
+}
+const supOpts = () => ({
+  ...SUPPORT_DEFAULTS, tipD: S.supTip, tipLen: S.supTipLen, spacing: S.supSpacing, angle: S.supAngle, internal: S.supInternal,
+  pillarD: S.supPillar, footD: S.supFoot, lift: S.supLift, brace: S.supBrace, braceD: S.supBraceD, braceH: S.supBraceH,
+  raft: S.raftType, raftT: S.raftT, raftGap: S.raftGap, raftR: S.raftR, tree: S.supStruct === 'tree', treeDist: S.treeDist,
+});
+// supported models sit at the current support height (structure settings apply to all of them)
+const liftOf = (m) => (m.sup && m.sup.length ? liftFor(supOpts()) : 0);
+const zOff = (m) => liftOf(m) - (m.cut || 0);
+// put the model at its height (lift - cut) and update clipping / green band / supports
+function place(m) {
+  const lift = liftOf(m);
+  m.mesh.position.z = lift - (m.cut || 0);
+  m.clip.constant = -lift + 0.001; // keep z >= lift
+  m.greenZ.value = lift > 0 ? -1e9 : 0.08;
+  m.mesh.userData.sliceFrom = lift; // slicer: the model starts here (cut part below is skipped)
+  updateCap(m, lift);
+}
+// Solid green face where a model is cut: stencil-count the part below the cut, then draw a
+// green plane at the cut height only where the count says "inside the model".
+const noRay = () => {};
+let capOrder = 1;
+function updateCap(m, lift) {
+  if (m.cap) { m.mesh.remove(m.cap); m.cap.traverse((o) => { if (o.material) o.material.dispose(); if (o.userData.ownGeo) o.geometry.dispose(); }); m.cap = null; }
+  if (!(m.cut > 0)) return;
+  const below = new THREE.Plane(new THREE.Vector3(0, 0, -1), lift); // keep z <= lift
+  const st = { colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, clippingPlanes: [below] };
+  const order = capOrder++;
+  const g = new THREE.Group();
+  const back = new THREE.Mesh(m.mesh.geometry, new THREE.MeshBasicMaterial({ ...st, side: THREE.BackSide, stencilZPass: THREE.IncrementWrapStencilOp, stencilZFail: THREE.IncrementWrapStencilOp, stencilFail: THREE.IncrementWrapStencilOp }));
+  const front = new THREE.Mesh(m.mesh.geometry, new THREE.MeshBasicMaterial({ ...st, side: THREE.FrontSide, stencilZPass: THREE.DecrementWrapStencilOp, stencilZFail: THREE.DecrementWrapStencilOp, stencilFail: THREE.DecrementWrapStencilOp }));
+  back.renderOrder = front.renderOrder = order;
+  const bb = m.mesh.geometry.boundingBox || (m.mesh.geometry.computeBoundingBox(), m.mesh.geometry.boundingBox);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(bb.max.x - bb.min.x + 2, bb.max.y - bb.min.y + 2), new THREE.MeshStandardMaterial({
+    color: 0x38cc66, emissive: 0x0f5221, roughness: 0.7, side: THREE.DoubleSide,
+    stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
+    stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
+  }));
+  plane.position.set((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, m.cut);
+  plane.renderOrder = order + 0.5;
+  plane.userData.ownGeo = true;
+  plane.onAfterRender = (r) => r.clearStencil();
+  for (const o of [back, front, plane]) { o.raycast = noRay; o.userData.cap = true; g.add(o); }
+  m.cap = g;
+  m.mesh.add(g);
+}
+// Solid face where the layer slider cuts a model (like ChiTuBox): stencil-count the visible part of
+// the model, then fill the slider plane where the count is not zero. Without it you would look
+// into the model and see its inside walls, which reads as "hollow".
+const SECTION_MAT = new THREE.MeshStandardMaterial({
+  color: 0xf2c230, emissive: 0x4a3600, roughness: 0.75, side: THREE.DoubleSide,
+  stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
+  stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
+});
+function sectionCap(m) {
+  let c = m.secCap;
+  if (!c) {
+    const st = { colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, clippingPlanes: [m.clip, LAYER_CLIP] };
+    const back = new THREE.Mesh(m.mesh.geometry, new THREE.MeshBasicMaterial({ ...st, side: THREE.BackSide, stencilZPass: THREE.IncrementWrapStencilOp, stencilZFail: THREE.IncrementWrapStencilOp, stencilFail: THREE.IncrementWrapStencilOp }));
+    const front = new THREE.Mesh(m.mesh.geometry, new THREE.MeshBasicMaterial({ ...st, side: THREE.FrontSide, stencilZPass: THREE.DecrementWrapStencilOp, stencilZFail: THREE.DecrementWrapStencilOp, stencilFail: THREE.DecrementWrapStencilOp }));
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), SECTION_MAT);
+    const order = capOrder++;
+    back.renderOrder = front.renderOrder = order; plane.renderOrder = order + 0.5;
+    plane.onAfterRender = (r) => r.clearStencil();
+    c = m.secCap = new THREE.Group();
+    for (const o of [back, front, plane]) { o.raycast = noRay; o.userData.cap = true; c.add(o); }
+    c.userData = { back, front, plane };
+    m.mesh.add(c);
+  }
+  return c;
+}
+function updateSectionCaps(on, zWorld) {
+  for (const m of models) {
+    if (!on) { if (m.secCap) m.secCap.visible = false; continue; }
+    const c = sectionCap(m), { back, front, plane } = c.userData;
+    back.geometry = front.geometry = m.mesh.geometry; // the mesh may have been re-made (flip / tilt)
+    const g = m.mesh.geometry;
+    if (!g.boundingBox) g.computeBoundingBox();
+    const bb = g.boundingBox, z = zWorld - m.mesh.position.z;
+    c.visible = z > bb.min.z && z < bb.max.z;
+    plane.scale.set(bb.max.x - bb.min.x + 2, bb.max.y - bb.min.y + 2, 1);
+    plane.position.set((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, z);
+  }
+}
+function rebuildSupports(m) {
+  if (m.supMesh) { m.mesh.remove(m.supMesh); m.supMesh.geometry.dispose(); m.supMesh = null; }
+  if (m.sup && m.sup.length) {
+    const pos = supportGeometry(m.sup, { ...supOpts(), modelPos: m.pos, pillarScale: m.supScale || 1 }, (m.cut || 0) - liftOf(m));
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.computeVertexNormals(); g.computeBoundingSphere();
+    m.supMesh = new THREE.Mesh(g, m.supMat || (m.supMat = supMaterial(m)));
+    m.supMesh.userData.support = true;
+    m.mesh.add(m.supMesh);
+  }
+  markSupported(m);
+  place(m);
+}
+function makeModelMesh(m, pos) {
+  const mesh = new THREE.Mesh(makeGeo(pos), modelMaterial(m));
+  mesh.userData.id = m.id;
+  m.mesh = mesh;
+  return mesh;
+}
+
+// volume (ml) and height (mm) of a closed mesh, for the summary panel
+function meshStats(pos) {
+  let v = 0, zMin = Infinity, zMax = -Infinity;
+  for (let i = 0; i < pos.length; i += 9) {
+    const ax = pos[i], ay = pos[i + 1], az = pos[i + 2], bx = pos[i + 3], by = pos[i + 4], bz = pos[i + 5], cx = pos[i + 6], cy = pos[i + 7], cz = pos[i + 8];
+    v += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+    zMin = Math.min(zMin, az, bz, cz); zMax = Math.max(zMax, az, bz, cz);
+  }
+  return { vol: Math.abs(v) / 6000, h: zMax - zMin };
+}
+// make a model object (not yet on the plate); footprint is computed in the worker
+function createModel(name, pos, at, uid) {
+  const id = nextId++;
+  const m = { id, uid: uid || crypto.randomUUID(), name, pos, ready: false, bad: false, cut: at?.cut || 0, lift: at?.lift || 0, sup: at?.sup || null, supScale: at?.supScale || 1, ...meshStats(pos) };
+  const mesh = makeModelMesh(m, pos);
+  if (at) { mesh.position.set(at.x, at.y, 0); mesh.rotation.z = at.angle || 0; }
+  rebuildSupports(m);
+  const copy = pos.slice();
+  m.whenReady = request({ type: 'footprint', id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; if (models.includes(m)) renderList(); });
+  return m;
+}
+async function addModel(name, pos, at) {
+  const m = createModel(name, pos, at);
+  models.push(m);
+  modelGroup.add(m.mesh);
+  renderList();
+  store.putGeom(m.uid, m.name, m.pos);
+  await m.whenReady;
+  return m;
+}
+
+function removeModels(list) {
+  for (const m of list) {
+    modelGroup.remove(m.mesh);
+    m.mesh.geometry.dispose(); m.mesh.material.dispose(); if (m.supMesh) m.supMesh.geometry.dispose();
+    fire({ type: 'remove', id: m.id });
+    store.delGeom(m.uid);
+    selected.delete(m);
+    models.splice(models.indexOf(m), 1);
+  }
+  colorize();
+  scheduleValidate();
+}
+
+async function reshape(m, fn) { // change the mesh itself (flip / lay flat)
+  fn(m.pos);
+  recenter(m.pos);
+  m.mesh.geometry.dispose();
+  m.mesh.geometry = makeGeo(m.pos);
+  Object.assign(m, meshStats(m.pos));
+  m.cut = 0; m.sup = null; rebuildSupports(m); // orientation changed: old cut / supports no longer fit
+  store.putGeom(m.uid, m.name, m.pos);
+  m.ready = false; renderList();
+  const copy = m.pos.slice();
+  await request({ type: 'footprint', id: m.id, pos: copy }, [copy.buffer]);
+  m.ready = true;
+  renderList();
+}
+
+async function duplicate(list) {
+  const out = [];
+  for (const m of list) {
+    const pos = m.pos.slice();
+    const id = nextId++;
+    const n = { id, uid: crypto.randomUUID(), name: m.name, pos, ready: false, bad: false, vol: m.vol, h: m.h, cut: m.cut, lift: m.lift, sup: m.sup ? m.sup.map((p) => ({ ...p })) : null, supScale: m.supScale };
+    const mesh = makeModelMesh(n, pos);
+    mesh.position.copy(m.mesh.position).add(new THREE.Vector3(8, -8, 0));
+    mesh.rotation.z = m.mesh.rotation.z;
+    rebuildSupports(n);
+    models.push(n); modelGroup.add(mesh);
+    store.putGeom(n.uid, n.name, n.pos);
+    await request({ type: 'clone', id: m.id, newId: id });
+    n.ready = true;
+    out.push(n);
+  }
+  return out;
+}
+
+function renderList() {
+  const ul = $('modelList');
+  ul.innerHTML = '';
+  for (const m of models) {
+    const li = document.createElement('li');
+    li.className = (selected.has(m) ? 'sel ' : '') + (!m.ready ? 'wait' : m.bad ? 'bad' : '');
+    li.innerHTML = `<span class="dot"></span><span class="name" title="${m.name}">${m.name}</span><span class="x" title="Remove">✕</span>`;
+    li.onclick = (e) => {
+      if (e.target.classList.contains('x')) { removeModels([m]); return; }
+      if (!e.shiftKey) selected.clear();
+      selected.has(m) && e.shiftKey ? selected.delete(m) : selected.add(m);
+      colorize();
+    };
+    ul.appendChild(li);
+  }
+  updateStatus();
+}
+
+let busy = '', note = '';
+function updateStatus() {
+  const on = models.filter((m) => !m.off).length;
+  const bad = models.filter((m) => m.bad).length;
+  const empty = expoGroup.children.length ? 'Exposure test cells shown on the plate. Click Slice to (re)build the test file.' : 'Drop STL files onto the plate or use "Add STL files…"';
+  let s = busy || note || (models.length ? `${on} of ${models.length} on plate` : empty);
+  if (!busy && bad) {
+    const n = (w) => models.filter((m) => m.bad && m.why === w).length;
+    const parts = [[n('overlap'), 'touching another model'], [n('edge'), 'over the plate edge'], [n('dead'), 'on a dead zone']].filter(([k]) => k).map(([k, t]) => `${k} ${t}`);
+    s += ` · in red: ${parts.join(', ')}`;
+  }
+  $('status').textContent = s;
+}
+
+// ---------------- import ----------------
+// In the desktop app read by path first (works for files dragged straight out of WinRAR / 7-Zip),
+// then fall back to the browser's own reader.
+function readDropped(f) {
+  const viaBrowser = () => f.arrayBuffer().catch((e) => { throw new Error(`could not be read (${e.message}). Extract the zip first or drop the .zip itself.`); });
+  if (!window.archnest) return viaBrowser();
+  return window.archnest.readDropped(f).then((u) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength), viaBrowser);
+}
+async function addFiles(files) {
+  // Start reading every file right now: files dragged out of a zip in Explorer are temporary
+  // copies that Windows deletes moments after the drop.
+  const reads = [...files].filter((f) => /\.(stl|zip)$/i.test(f.name))
+    .map((f) => ({ name: f.name, data: readDropped(f) }));
+  reads.forEach((r) => r.data.catch(() => {}));
+  if (!reads.length) return;
+  if (builds[active]?.expo) { alert('This tab is an exposure test. Click "+ New build" to start a plate with models.'); return; }
+  // unpack zips into their STL files
+  const list = [];
+  for (const r of reads) {
+    if (!/\.zip$/i.test(r.name)) { list.push(r); continue; }
+    busy = `Opening ${r.name}…`; updateStatus();
+    try {
+      const entries = await readZip(await r.data, (n) => /\.stl$/i.test(n) && !/(^|\/)__MACOSX\//.test(n));
+      if (!entries.length) alert(`${r.name}: no STL files inside.`);
+      for (const e of entries) list.push({ name: e.name, data: Promise.resolve(e.data) });
+    } catch (e) { alert(`${r.name}: ${e.message}`); }
+  }
+  const added = [];
+  let k = 0;
+  for (const f of list) {
+    busy = `Loading ${++k}/${list.length}: ${f.name}`; updateStatus();
+    try {
+      const pos = parseSTL(await f.data);
+      fixShells(pos);
+      if (S.autoFlat) layFlat(pos);
+      recenter(pos);
+      added.push(addModel(f.name.replace(/\.stl$/i, ''), pos, { x: 0, y: 0 }));
+    } catch (e) {
+      alert(`${f.name}: ${e.message}`);
+    }
+  }
+  await Promise.all(added);
+  busy = '';
+  if (S.autoArrange) await arrange(0);
+  else scheduleValidate();
+}
+
+// ---------------- arrange ----------------
+let arranging = false;
+async function arrange(timeMs) {
+  if (arranging || !models.length) return;
+  arranging = true;
+  ['btnArrange', 'btnOptimize'].forEach((b) => ($(b).disabled = true));
+  note = '';
+  busy = timeMs ? 'Squeezing…' : 'Arranging…'; updateStatus();
+  // progress bar for "Squeeze more" (time based: it runs for timeMs)
+  let barRaf = 0;
+  if (timeMs) {
+    const bar = $('squeezeBar'), fill = bar.firstElementChild, t0 = performance.now();
+    bar.hidden = false; fill.style.width = '0';
+    const tick = () => { fill.style.width = `${Math.min(100, ((performance.now() - t0) / timeMs) * 100)}%`; barRaf = requestAnimationFrame(tick); };
+    tick();
+  }
+  const total = models.length;
+  const res = await request({
+    type: 'arrange', ids: models.map((m) => m.id), plateW: S.w, plateD: S.d, c: S.cell, gap: S.gap,
+    margin: S.margin, stepDeg: S.step, dead, timeMs, extra: supClearance(),
+  }, [], (p) => { busy = `Squeezing… best so far ${p.placed}/${p.total} placed (${p.tries} layouts tried)`; updateStatus(); });
+  const byId = new Map(models.map((m) => [m.id, m]));
+  for (const p of res.placements) {
+    const m = byId.get(p.id); if (!m) continue;
+    m.mesh.position.set(p.x, p.y, zOff(m)); m.mesh.rotation.z = p.angle; m.off = false;
+  }
+  res.unplaced.forEach((id, i) => {
+    const m = byId.get(id); if (!m) return;
+    const r = m.mesh.geometry.boundingSphere.radius;
+    m.mesh.position.set(S.w / 2 + 20 + r + (i % 3) * 2 * r, S.d / 2 - r - Math.floor(i / 3) * 2 * r, zOff(m));
+    m.mesh.rotation.z = 0; m.off = true;
+  });
+  busy = '';
+  arranging = false;
+  if (barRaf) { cancelAnimationFrame(barRaf); $('squeezeBar').hidden = true; }
+  ['btnArrange', 'btnOptimize'].forEach((b) => ($(b).disabled = false));
+  await validate();
+  note = res.unplaced.length ? `${res.placements.length} of ${total} fit. ${res.unplaced.length} didn't fit (parked right of the plate).` : `All ${total} fit on the plate.`;
+  updateStatus();
+  updateExportInfo();
+}
+
+let vTimer = 0;
+function scheduleValidate() { clearTimeout(vTimer); vTimer = setTimeout(validate, 120); }
+async function validate(keepSlice = false) {
+  const items = models.filter((m) => m.ready).map((m) => ({ id: m.id, x: m.mesh.position.x, y: m.mesh.position.y, angle: m.mesh.rotation.z }));
+  const res = await request({ type: 'validate', items, plateW: S.w, plateD: S.d, c: 0.5, dead, extra: supClearance() });
+  const bad = new Set(res.bad);
+  for (const m of models) {
+    m.bad = bad.has(m.id);
+    m.why = res.why ? res.why[m.id] : m.bad ? 'overlap' : undefined;
+    m.off = m.bad && !onPlateCentre(m);
+  }
+  colorize();
+  updateExportInfo();
+  refreshExpo();
+  if (keepSlice === true) updateSummary(); else invalidate();
+  saveBuildSoon();
+  updateToolBadges();
+  layerSetup();
+}
+// how far a model's supports reach past its outline on the plate (raft rim / pillar feet), mm
+function supClearance() {
+  const ex = {};
+  for (const m of models) if (m.sup && m.sup.length) ex[m.id] = (S.raftType !== 'none' ? S.raftR : S.supFoot / 2) + 0.5;
+  return ex;
+}
+function onPlateCentre(m) { return Math.abs(m.mesh.position.x) < S.w / 2 && Math.abs(m.mesh.position.y) < S.d / 2; }
+
+// ---------------- export ----------------
+function exportable() { return models.filter((m) => onPlateCentre(m)); }
+function groupBox(list) {
+  const box = new THREE.Box3();
+  for (const m of list) { m.mesh.updateMatrixWorld(); box.union(new THREE.Box3().setFromObject(m.mesh, true)); }
+  return box;
+}
+function updateExportInfo() {
+  const list = exportable();
+  const el = $('exportInfo');
+  if (!list.length) { el.textContent = ''; return; }
+  const b = groupBox(list);
+  const cx = (b.min.x + b.max.x) / 2, cy = (b.min.y + b.max.y) / 2;
+  const bad = list.filter((m) => m.bad).length;
+  el.innerHTML = `${list.length} model(s) will be exported as one STL.\n` +
+    (bad ? `<span style="color:#e05252">${bad} red model(s) still overlap or touch a dead zone.</span>\n` : '') +
+    `\nIn ChituBox, if the plate gets re-centred on import, open <b>Move</b> and set:\n<b>X = ${cx.toFixed(2)}  Y = ${cy.toFixed(2)}</b> mm\n` +
+    `(group size ${(b.max.x - b.min.x).toFixed(1)} × ${(b.max.y - b.min.y).toFixed(1)} mm)`;
+}
+function exportSTL() {
+  const list = exportable();
+  if (!list.length) { alert('Nothing on the plate to export.'); return; }
+  if (list.some((m) => m.bad) && !confirm('Some models are red (overlap, edge or dead zone). Export anyway?')) return;
+  const parts = list.flatMap((m) => { m.mesh.updateMatrixWorld(true); const p = [{ pos: m.pos, matrix: m.mesh.matrixWorld }]; if (m.supMesh) p.push({ pos: m.supMesh.geometry.attributes.position.array, matrix: m.supMesh.matrixWorld }); return p; });
+  const buf = buildBinarySTL(parts);
+  const d = new Date(), p = (n) => String(n).padStart(2, '0');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], { type: 'model/stl' }));
+  a.download = `plate_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}_${list.length}pcs.stl`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// ---------------- mouse ----------------
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const ground = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+let deadMode = false, supMode = false;
+let drag = null;
+
+function setRay(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+}
+function groundPoint() { const p = new THREE.Vector3(); return ray.ray.intersectPlane(ground, p) ? p : null; }
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  setRay(e);
+  const start = { x: e.clientX, y: e.clientY };
+  if (deadMode) {
+    const p = groundPoint();
+    if (!p) return;
+    const hit = dead.findIndex((z) => Math.hypot(z.x - p.x, z.y - p.y) <= z.r);
+    if (hit >= 0) dead.splice(hit, 1);
+    else if (Math.abs(p.x) <= S.w / 2 && Math.abs(p.y) <= S.d / 2) dead.push({ x: +p.x.toFixed(1), y: +p.y.toFixed(1), r: S.deadR });
+    saveDead(); buildDead(); scheduleValidate();
+    controls.enabled = false;
+    drag = { dead: true };
+    return;
+  }
+  if (supMode) { supportClick(); return; }
+  const hits = ray.intersectObjects(modelGroup.children, true);
+  if (!hits.length) { drag = { empty: true, start }; return; }
+  const obj = hits[0].object.userData.support ? hits[0].object.parent : hits[0].object;
+  const m = models.find((x) => x.mesh === obj);
+  if (e.shiftKey) { selected.has(m) ? selected.delete(m) : selected.add(m); }
+  else if (!selected.has(m)) { selected.clear(); selected.add(m); }
+  colorize();
+  const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -hits[0].point.z);
+  const p0 = new THREE.Vector3(); ray.ray.intersectPlane(plane, p0);
+  drag = { plane, p0, orig: [...selected].map((s) => [s, s.mesh.position.clone()]), moved: false };
+  controls.enabled = false;
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!drag || !drag.plane) return;
+  setRay(e);
+  const p = new THREE.Vector3();
+  if (!ray.ray.intersectPlane(drag.plane, p)) return;
+  const dx = p.x - drag.p0.x, dy = p.y - drag.p0.y;
+  for (const [s, o] of drag.orig) s.mesh.position.set(o.x + dx, o.y + dy, o.z);
+  drag.moved = true;
+});
+window.addEventListener('pointerup', (e) => {
+  if (drag && drag.empty && Math.hypot(e.clientX - drag.start.x, e.clientY - drag.start.y) < 4 && !e.shiftKey) { selected.clear(); colorize(); }
+  if (drag && drag.moved) { for (const [s] of drag.orig) s.off = false; scheduleValidate(); }
+  drag = null;
+  controls.enabled = true;
+});
+
+// ---------------- actions ----------------
+async function act(a) {
+  const list = [...selected];
+  if (!list.length) return;
+  if (a === 'rotL' || a === 'rotR') { for (const m of list) m.mesh.rotation.z += (a === 'rotR' ? 1 : -1) * Math.PI / 12; scheduleValidate(); }
+  if (a === 'flip') { for (const m of list) await reshape(m, flip); scheduleValidate(); }
+  if (a === 'flat') { for (const m of list) await reshape(m, layFlat); scheduleValidate(); }
+  if (a === 'del') removeModels(list);
+  if (a === 'dup') { const n = await duplicate(list); selected.clear(); n.forEach((m) => selected.add(m)); colorize(); scheduleValidate(); }
+}
+$('toolbar').addEventListener('click', (e) => { const a = e.target.dataset.act; if (a) act(a); });
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'delete' || k === 'backspace') act('del');
+  else if (k === 'r') act(e.shiftKey ? 'rotL' : 'rotR');
+  else if (k === 'f') act('flip');
+  else if (k === 'l') act('flat');
+  else if (k === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); act('dup'); }
+  else if (k === 'a' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); models.forEach((m) => selected.add(m)); colorize(); }
+  else if (k === 'escape') { selected.clear(); if (deadMode) toggleDead(); if (supMode) setPlacement(false); colorize(); }
+});
+
+function toggleDead() {
+  deadMode = !deadMode;
+  $('btnDead').classList.toggle('active', deadMode);
+  $('btnDead').textContent = deadMode ? 'Done marking' : 'Mark dead zones';
+  view.classList.toggle('deadmode', deadMode);
+  if (deadMode) { $('status').textContent = 'Click the plate to add a dead zone. Click a dead zone to remove it.'; }
+  else updateStatus();
+}
+
+// ---------------- UI wiring ----------------
+function bindNum(id, key, after) {
+  const el = $(id);
+  el.value = S[key];
+  el.addEventListener('change', () => { const v = parseFloat(el.value); if (!isNaN(v)) { S[key] = v; saveSettings(); after && after(); } });
+}
+const pSel = $('printer');
+for (const [k, p] of Object.entries(PRINTERS)) pSel.add(new Option(p.name, k));
+pSel.value = S.printer;
+pSel.onchange = () => {
+  S.printer = pSel.value;
+  if (S.printer !== 'custom') Object.assign(S, { w: PRINTERS[S.printer].w, d: PRINTERS[S.printer].d, h: PRINTERS[S.printer].h || 235, resX: PRINTERS[S.printer].resX, resY: PRINTERS[S.printer].resY });
+  for (const k of ['plateW', 'plateD', 'plateH', 'resX', 'resY']) $(k).value = S[{ plateW: 'w', plateD: 'd', plateH: 'h', resX: 'resX', resY: 'resY' }[k]];
+  dead = JSON.parse(localStorage.getItem(deadKey()) || '[]');
+  saveSettings(); buildPlate(); buildDead(); resetCamera(); scheduleValidate(); renderTabs();
+};
+const plateChanged = () => { S.printer = 'custom'; pSel.value = 'custom'; saveSettings(); buildPlate(); buildDead(); scheduleValidate(); };
+bindNum('plateW', 'w', plateChanged);
+bindNum('plateD', 'd', plateChanged);
+bindNum('plateH', 'h', plateChanged);
+bindNum('resX', 'resX', plateChanged);
+bindNum('resY', 'resY', plateChanged);
+bindNum('gap', 'gap');
+bindNum('margin', 'margin');
+bindNum('deadR', 'deadR');
+for (const [id, key] of [['step', 'step'], ['cell', 'cell']]) {
+  $(id).value = String(S[key]);
+  $(id).onchange = () => { S[key] = parseFloat($(id).value); saveSettings(); };
+}
+for (const key of ['autoFlat', 'autoArrange']) {
+  $(key).checked = S[key];
+  $(key).onchange = () => { S[key] = $(key).checked; saveSettings(); };
+}
+$('btnAdd').onclick = () => $('fileInput').click();
+$('fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+$('btnClear').onclick = () => { if (models.length && confirm('Remove all models?')) removeModels([...models]); };
+$('btnArrange').onclick = () => arrange(0);
+$('btnOptimize').onclick = () => arrange(15000);
+$('btnDead').onclick = toggleDead;
+$('btnDeadClear').onclick = () => { if (dead.length && confirm('Clear all dead zones for this printer?')) { dead = []; saveDead(); buildDead(); scheduleValidate(); } };
+$('btnExport').onclick = exportSTL;
+
+// ---- flatten base (cut) ----
+bindNum('cutH', 'cutH');
+function setCut(list, h) {
+  if (!list.length) { alert('No models to cut. Select models, or use "Cut all".'); return; }
+  for (const m of list) {
+    m.cut = Math.max(0, Math.min(h, m.h - 0.5));
+    if (m.sup && m.cut > 0) m.sup = m.sup.filter((p) => p.z >= m.cut + 0.05);
+    rebuildSupports(m);
+  }
+  scheduleValidate();
+}
+$('btnCutSel').onclick = () => setCut([...selected], S.cutH);
+$('btnCutAll').onclick = () => setCut(models.filter((m) => !m.off), S.cutH);
+$('btnCutReset').onclick = () => setCut(selected.size ? [...selected] : [...models], 0);
+
+// ---- supports ----
+const rebuildAllSupports = () => {
+  SUPU.plateTop.value = S.raftType !== 'none' ? S.raftT + 0.02 : 0.35; for (const m of models) if (m.sup && m.sup.length) rebuildSupports(m); scheduleValidate(); };
+// structure settings: rebuild existing supports right away; placement settings: used on Generate
+for (const [id, key] of [['supTip', 'supTip'], ['supTipLen', 'supTipLen'], ['supPillar', 'supPillar'], ['supFoot', 'supFoot'], ['supLift', 'supLift'],
+  ['supBraceD', 'supBraceD'], ['supBraceH', 'supBraceH'], ['raftT', 'raftT'], ['raftGap', 'raftGap'], ['raftR', 'raftR']]) bindNum(id, key, rebuildAllSupports);
+bindNum('supSpacing', 'supSpacing');
+bindNum('supAngle', 'supAngle', () => { VIEWU.overCos.value = Math.cos((S.supAngle * Math.PI) / 180); });
+VIEWU.overCos.value = Math.cos((S.supAngle * Math.PI) / 180);
+for (const [id, key, after] of [['supInternal', 'supInternal'], ['supBrace', 'supBrace', rebuildAllSupports]]) {
+  $(id).checked = S[key];
+  $(id).onchange = () => { S[key] = $(id).checked; saveSettings(); after && after(); };
+}
+$('raftType').value = S.raftType;
+$('raftType').onchange = () => { S.raftType = $('raftType').value; saveSettings(); rebuildAllSupports(); };
+// Generate: the layer-based engine (islands + overhangs found by slicing the model), falling back
+// to the surface-based one if the GPU path fails.
+let generating = false;
+async function autoSupports() {
+  if (generating) return;
+  const list = selected.size ? [...selected] : models.filter((m) => !m.off);
+  if (!list.length) return;
+  generating = true;
+  $('btnSupAuto').disabled = true;
+  let n = 0, islands = 0, k = 0;
+  try {
+    for (const m of list) {
+      k++;
+      const o = { ...supOpts(), lifted: true };
+      let res = null;
+      try {
+        res = await smartSupportPoints(renderer, m.pos, o, m.cut || 0, (i, t) => { $('status').textContent = `Supports ${k}/${list.length}: checking layer ${i} / ${t} for islands and overhangs…`; });
+      } catch (e) { console.warn('layer-based supports failed, using surface sampling', e); }
+      if (res) {
+        m.sup = res.points;
+        islands += res.stats.islands;
+        // big cross-sections pull harder when the layer peels off the screen: thicker pillars when
+        // the supports' total cross-section is small compared with the largest layer
+        const pr = S.supPillar / 2, need = 0.03 * res.stats.maxArea, have = Math.max(1, m.sup.length) * Math.PI * pr * pr;
+        m.supScale = +Math.min(1.6, Math.max(1, Math.sqrt(need / have))).toFixed(2);
+      } else { m.sup = autoSupportPoints(m.pos, o, m.cut || 0); m.supScale = 1; }
+      n += m.sup.length;
+      rebuildSupports(m);
+    }
+    note = `${n} supports on ${list.length} model(s)${islands ? `, ${islands} island(s) found and supported` : ''}. Switch to Manual placement to add or remove single ones.`;
+  } finally {
+    generating = false;
+    $('btnSupAuto').disabled = false;
+    scheduleValidate();
+  }
+}
+$('supStruct').value = S.supStruct;
+$('supStruct').onchange = () => { S.supStruct = $('supStruct').value; saveSettings(); rebuildAllSupports(); };
+bindNum('treeDist', 'treeDist', rebuildAllSupports);
+bindNum('tiltDeg', 'tiltDeg');
+// tilt front teeth up (rotation about X); the mesh changes, so cut and supports are reset
+$('btnTilt').onclick = async () => {
+  const list = selected.size ? [...selected] : models.filter((m) => !m.off);
+  if (!list.length) return;
+  if (list.some((m) => m.sup?.length || m.cut > 0) && !confirm('Tilting removes the cut and supports of these models. Continue?')) return;
+  const a = (-S.tiltDeg * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+  for (const m of list) await reshape(m, (p) => { for (let i = 0; i < p.length; i += 3) { const y = p[i + 1], z = p[i + 2]; p[i + 1] = y * c - z * sn; p[i + 2] = y * sn + z * c; } });
+  scheduleValidate();
+};
+// dental presets: fill in the settings (Generate supports applies them)
+const PRESETS = {
+  shell: { supSpacing: 2, supTip: 0.45, supTipLen: 1.2, supAngle: 40, supInternal: true, supPillar: 1.0, supFoot: 2, supStruct: 'tree', treeDist: 4, supBrace: false, raftType: 'mini', raftT: 1, raftGap: 3, raftR: 3, tiltDeg: 20 },
+  light: { supSpacing: 3, supTip: 0.35, supTipLen: 1.0, supAngle: 45, supInternal: true, supPillar: 0.8, supFoot: 1.8, supStruct: 'tree', treeDist: 5, supBrace: false, raftType: 'mini', raftT: 0.8, raftGap: 2.5, raftR: 2.5, tiltDeg: 15 },
+  heavy: { supSpacing: 2, supTip: 0.5, supTipLen: 1.4, supAngle: 40, supInternal: true, supPillar: 1.3, supFoot: 2.4, supStruct: 'classic', supBrace: true, supBraceD: 1.0, supBraceH: 3, raftType: 'full', raftT: 1.2, raftGap: 4, raftR: 3, tiltDeg: 0 },
+  aligner: { supSpacing: 3, supTip: 0.35, supTipLen: 1.0, supAngle: 50, supInternal: false, supPillar: 0.9, supFoot: 2, supStruct: 'tree', treeDist: 5, supBrace: false, raftType: 'mini', raftT: 1, raftGap: 3, raftR: 3, tiltDeg: 30 },
+};
+$('supPreset').onchange = () => {
+  const pr = PRESETS[$('supPreset').value]; if (!pr) return;
+  Object.assign(S, pr); saveSettings();
+  for (const [k, v] of Object.entries(pr)) {
+    const el = $(k === 'raftType' ? 'raftType' : k === 'supStruct' ? 'supStruct' : k);
+    if (!el) continue;
+    if (el.type === 'checkbox') el.checked = v; else el.value = String(v);
+  }
+  VIEWU.overCos.value = Math.cos((S.supAngle * Math.PI) / 180);
+  rebuildAllSupports();
+  $('status').textContent = `Preset "${$('supPreset').selectedOptions[0].text}" loaded. ${S.tiltDeg ? `Tilt the models (${S.tiltDeg}°) first if they are flat, then ` : ''}click Generate supports.`;
+};
+function clearSupports() {
+  const list = selected.size ? [...selected] : [...models];
+  for (const m of list) { m.sup = null; rebuildSupports(m); }
+  note = '';
+  scheduleValidate();
+}
+function setPlacement(manual) {
+  supMode = manual;
+  if (supMode && deadMode) toggleDead();
+  for (const b of $('supPlace').children) b.classList.toggle('on', (b.dataset.v === 'manual') === manual);
+  $('supPlaceNote').textContent = manual
+    ? 'Click the underside of a model to add a support, click a support to remove it. Turn the view to look from below the plate.'
+    : 'Generate places supports under every downward-facing surface flatter than the overhang angle.';
+  if (supMode) $('status').textContent = 'Manual supports: click a model\'s underside to add, click a support to remove.';
+  else updateStatus();
+}
+const toggleSupEdit = () => setPlacement(!supMode);
+$('supPlace').onclick = (e) => { const v = e.target.dataset.v; if (v) setPlacement(v === 'manual'); };
+$('supTabs').onclick = (e) => {
+  const t = e.target.dataset.t; if (!t) return;
+  for (const b of $('supTabs').children) b.classList.toggle('on', b.dataset.t === t);
+  for (const id of ['tTouch', 'tPillar', 'tRaft']) $(id).hidden = id !== t;
+};
+setPlacement(false);
+// click in manual mode: remove the clicked support, or add one under the clicked point.
+// Clicks on rafts / feet (not near a pillar) fall through to the model behind them.
+function supportClick() {
+  const hits = ray.intersectObjects(modelGroup.children, true);
+  for (const h of hits) {
+    const isSup = !!h.object.userData.support;
+    const m = models.find((x) => x.mesh === (isSup ? h.object.parent : h.object));
+    if (!m) continue;
+    const p = m.mesh.worldToLocal(h.point.clone());
+    if (isSup) {
+      let best = -1, bd = Infinity;
+      const so = supOpts();
+      (m.sup || []).forEach((s, i) => { // distance to the support's pillar or tip
+        const [tx, ty, tz] = tipBase(s, so);
+        const d = p.z > tz ? Math.hypot(s.x - p.x, s.y - p.y) * 0.5 : Math.hypot(tx - p.x, ty - p.y);
+        if (d < bd) { bd = d; best = i; }
+      });
+      const plateZ = (m.cut || 0) - liftOf(m);
+      const onRaft = S.raftType !== 'none' && p.z < plateZ + S.raftT + 0.05;
+      if (best < 0 || bd > Math.max(S.supPillar, S.supTip) * 0.9 || onRaft) continue; // not on a pillar: look further
+      m.sup.splice(best, 1);
+    } else {
+      if (p.z < (m.cut || 0) + 0.05) continue; // part that is cut away
+      const n = h.face ? h.face.normal : new THREE.Vector3(0, 0, -1);
+      if (n.z > 0.5) { $('status').textContent = 'That is a top surface. Click the underside or a lower edge of the model (turn the view to look from below).'; return; }
+      // the pillar stands where the tip ends (beside the model for side walls); look down from there
+      const P = { x: p.x, y: p.y, z: p.z, nx: +n.x.toFixed(3), ny: +n.y.toFixed(3), nz: +n.z.toFixed(3), zb: null };
+      const [tx, ty, tz] = tipBase(P, supOpts());
+      const down = new THREE.Raycaster(m.mesh.localToWorld(new THREE.Vector3(tx, ty, tz)), new THREE.Vector3(0, 0, -1));
+      let zb = null;
+      for (const d of down.intersectObject(m.mesh, false)) { const q = m.mesh.worldToLocal(d.point.clone()); if (q.z > (m.cut || 0) + 0.05 && q.z < tz) { zb = q.z; break; } }
+      if (zb !== null && tz - zb < 0.8) { $('status').textContent = 'No room for a support there: the model is right below that point.'; return; }
+      if (!m.sup) m.sup = [];
+      P.zb = zb;
+      m.sup.push(P);
+    }
+    rebuildSupports(m);
+    scheduleValidate();
+    return;
+  }
+}
+$('btnSupAuto').onclick = autoSupports;
+$('btnSupClear').onclick = clearSupports;
+
+// ---- tool panels (top left of the view) ----
+function openPanel(id) {
+  for (const b of $('tools').children) {
+    const on = b.dataset.panel === id && $(id).hidden;
+    b.classList.toggle('on', on);
+    $(b.dataset.panel).hidden = !on;
+  }
+  if ($('pSup').hidden && supMode) setPlacement(false); // leaving the supports panel ends manual editing
+  if ($('pDead').hidden && deadMode) toggleDead(); // same for dead-zone marking
+}
+$('tools').onclick = (e) => { const b = e.target.closest('.tool'); if (b) openPanel(b.dataset.panel); };
+for (const p of document.querySelectorAll('.panel')) p.querySelector('.close').onclick = () => openPanel(p.id);
+
+// ---- hollow ----
+bindNum('hollowWall', 'hollowWall', () => invalidate());
+bindNum('holeD', 'holeD', () => invalidate());
+// hollowing belongs to each build (a new build starts solid), it is not a global setting
+S.hollowMode = 'off';
+$('hollowMode').value = S.hollowMode;
+const setHollow = (v) => { S.hollowMode = v; $('hollowMode').value = v; if (builds[active]) builds[active].hollow = v; saveBuildSoon(); invalidate(); updateToolBadges(); };
+$('hollowMode').onchange = () => setHollow($('hollowMode').value);
+let showLayerAfterSlice = false;
+$('btnHollowApply').onclick = () => {
+  if (S.hollowMode === 'off') setHollow('open');
+  updateToolBadges();
+  showLayerAfterSlice = true; // after the next slice, open the layer view halfway up to show the hollow inside
+  $('status').textContent = `Hollow applied (${S.hollowMode === 'open' ? 'open base' : 'drain holes'}, ${S.hollowWall} mm walls). Click Slice to make the print file: the layer slider then shows the walls.`;
+};
+// small dots on the tool buttons when something is applied
+function updateToolBadges() {
+  const tb = (id, on) => document.querySelector(`.tool[data-panel=${id}]`).classList.toggle('has', !!on);
+  tb('pCut', models.some((m) => m.cut > 0));
+  tb('pSup', models.some((m) => m.sup && m.sup.length));
+  tb('pHollow', S.hollowMode !== 'off');
+  tb('pDead', dead.length);
+  $('hollowState').textContent = S.hollowMode === 'off' ? 'Hollowing is off: models print solid.'
+    : `Applied: ${S.hollowMode === 'open' ? 'open base' : 'drain holes'}, ${S.hollowWall} mm walls. The models are hollowed when you click Slice.`;
+}
+$('showOver').checked = S.showOver !== false;
+$('showOver').onchange = () => { S.showOver = $('showOver').checked; VIEWU.showOver.value = S.showOver ? 1 : 0; saveSettings(); };
+VIEWU.showOver.value = S.showOver !== false ? 1 : 0;
+
+// ---------------- layer slider ----------------
+// Cuts the 3D view at a layer height (the cut shows yellow) and, after slicing, shows that layer's
+// actual image as it goes to the printer, so hollowing, holes and supports can be checked.
+const LS = { n: 1, lh: 0.05, preview: null };
+// ---------------- check the sliced file for islands ----------------
+// A part of a layer that touches nothing in the layer below (and isn't on the plate) would print in
+// mid-air and fail. Checked on the real sliced layers (0.1 mm grid), so supports are included.
+const islandMarks = new THREE.Group();
+scene.add(islandMarks);
+let islandToken = 0, islandPv = null;
+const yieldNow = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
+async function checkIslands(pv) {
+  const token = ++islandToken;
+  for (const c of [...islandMarks.children]) { islandMarks.remove(c); c.geometry.dispose(); }
+  if (!pv || !pv.bedX) { islandPv = null; $('islandInfo').innerHTML = ''; return; }
+  if (islandPv === pv) return;
+  islandPv = pv;
+  const { c0, c1, r0, r1 } = pv.win, px = pv.bedX / pv.resX, py = pv.bedY / pv.resY;
+  const fx = Math.max(1, Math.round(0.1 / px)), fy = Math.max(1, Math.round(0.1 / py));
+  const cw = Math.ceil((c1 - c0) / fx), ch = Math.ceil((r1 - r0) / fy);
+  if (cw <= 0 || ch <= 0) return;
+  let prev = new Uint8Array(cw * ch), cur = new Uint8Array(cw * ch);
+  const lab = new Int32Array(cw * ch), stack = new Int32Array(cw * ch), found = [];
+  $('islandInfo').textContent = 'Checking the sliced layers for unsupported islands…';
+  for (let i = 0; i < pv.rles.length; i++) {
+    cur.fill(0);
+    decodeLayer(pv, i, fx, fy, cw, (o) => { cur[o] = 1; });
+    if (i > 0) {
+      lab.fill(0);
+      let nl = 0;
+      for (let s0 = 0; s0 < cur.length; s0++) {
+        if (!cur[s0] || lab[s0]) continue;
+        nl++; let sp = 0, n = 0, touch = false, sx = 0, sy = 0;
+        stack[sp++] = s0; lab[s0] = nl;
+        while (sp) {
+          const q = stack[--sp], x = q % cw, y = (q / cw) | 0; n++; sx += x; sy += y;
+          if (!touch) for (let dy = -1; dy <= 1 && !touch; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < cw && Y < ch && prev[Y * cw + X]) { touch = true; break; } }
+          if (x > 0 && cur[q - 1] && !lab[q - 1]) { lab[q - 1] = nl; stack[sp++] = q - 1; }
+          if (x < cw - 1 && cur[q + 1] && !lab[q + 1]) { lab[q + 1] = nl; stack[sp++] = q + 1; }
+          if (y > 0 && cur[q - cw] && !lab[q - cw]) { lab[q - cw] = nl; stack[sp++] = q - cw; }
+          if (y < ch - 1 && cur[q + cw] && !lab[q + cw]) { lab[q + cw] = nl; stack[sp++] = q + cw; }
+        }
+        if (!touch && n >= 2) {
+          const wx = -pv.bedX / 2 + (c0 + (sx / n + 0.5) * fx) * px, wy = pv.bedY / 2 - (r0 + (sy / n + 0.5) * fy) * py;
+          found.push({ layer: i + 1, x: wx, y: wy, z: (i + 0.5) * pv.layerHeight, area: n * fx * px * fy * py });
+        }
+      }
+    }
+    [prev, cur] = [cur, prev];
+    if (i % 6 === 5) { await yieldNow(); if (token !== islandToken) return; }
+  }
+  for (const f of found.slice(0, 200)) {
+    const mk = new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff3b3b, depthTest: false, transparent: true, opacity: 0.85 }));
+    mk.position.set(f.x, f.y, f.z); mk.renderOrder = 10; islandMarks.add(mk);
+  }
+  if (!found.length) { $('islandInfo').innerHTML = '<span class="ok">✔ No unsupported islands in the sliced file.</span>'; return; }
+  $('islandInfo').innerHTML = `<span class="warn">⚠ ${found.length} unsupported island(s): they would print in mid-air (red dots on the plate). Add supports there and slice again.</span><br>` +
+    found.slice(0, 24).map((f, k) => `<span class="isl" data-k="${k}" title="${f.area.toFixed(2)} mm² at X ${f.x.toFixed(1)}, Y ${f.y.toFixed(1)}">Layer ${f.layer}</span>`).join('') + (found.length > 24 ? ` …and ${found.length - 24} more` : '');
+  $('islandInfo').onclick = (e) => {
+    const k = e.target.dataset?.k; if (k === undefined) return;
+    const f = found[+k];
+    $('layerSlider').value = String(f.layer); layerShow();
+    controls.target.set(f.x, f.y, f.z); controls.update();
+  };
+}
+function layerSetup() {
+  const pv = getLast()?.preview || null;
+  LS.preview = pv;
+  const lh = pv ? pv.layerHeight : currentResin().layerHeight || 0.05;
+  let maxZ = 0;
+  for (const m of exportable()) { m.mesh.updateMatrixWorld(true); maxZ = Math.max(maxZ, new THREE.Box3().setFromObject(m.mesh, true).max.z); }
+  const n = pv ? pv.rles.length : Math.max(1, Math.ceil(maxZ / lh));
+  const atTop = +$('layerSlider').value >= +$('layerSlider').max;
+  LS.n = n; LS.lh = lh;
+  $('layerSlider').max = String(n);
+  if (atTop || +$('layerSlider').value > n) $('layerSlider').value = String(n);
+  $('layerBar').hidden = !models.length || !!builds[active]?.expo;
+  if (showLayerAfterSlice && pv) { showLayerAfterSlice = false; $('layerSlider').value = String(Math.max(1, Math.round(n / 2))); }
+  layerShow();
+  checkIslands(pv);
+}
+function layerShow() {
+  const v = +$('layerSlider').value, top = v >= LS.n;
+  LAYER_CLIP.constant = top ? 1e6 : v * LS.lh;
+  updateSectionCaps(!top, v * LS.lh);
+  VIEWU.sectionOn.value = top ? 0 : 1;
+  $('layerLabel').textContent = top ? `All ${LS.n} layers` : `Layer ${v} / ${LS.n} · ${(v * LS.lh).toFixed(2)} mm`;
+  const pv = LS.preview;
+  $('layerPanel').hidden = top || !pv;
+  if (!top && pv) drawLayer(pv, v - 1);
+}
+// decode layer idx of a sliced preview onto a grid of cw x ch cells, each fx x fy LCD pixels
+// (a cell is set if any of its pixels is lit). set(cellIndex) is called for lit cells.
+function decodeLayer(pv, idx, fx, fy, cw, set) {
+  const { c0, c1, r0, r1 } = pv.win, resX = pv.resX, rle = pv.rles[idx];
+  let p = 0, i = 0;
+  while (i < rle.length) {
+    const b = rle[i++], lit = b & 0x7f;
+    let n = 1;
+    if (b & 0x80) {
+      const x = rle[i++];
+      if ((x & 0x80) === 0) n = x;
+      else if ((x & 0xc0) === 0x80) n = ((x & 0x3f) << 8) | rle[i++];
+      else if ((x & 0xe0) === 0xc0) { n = ((x & 0x1f) << 16) | (rle[i++] << 8) | rle[i++]; }
+      else { n = ((x & 0x0f) << 24) | (rle[i++] << 16) | (rle[i++] << 8) | rle[i++]; }
+    }
+    if (lit) {
+      let q = p, left = n;
+      while (left > 0) {
+        const row = Math.floor(q / resX), col = q % resX, k = Math.min(left, resX - col);
+        if (row >= r0 && row < r1) {
+          const a = Math.max(col, c0), e = Math.min(col + k, c1);
+          if (e > a) {
+            const o = Math.floor((row - r0) / fy) * cw, x0 = Math.floor((a - c0) / fx), x1 = Math.floor((e - 1 - c0) / fx);
+            for (let x = x0; x <= x1; x++) set(o + x);
+          }
+        }
+        q += k; left -= k;
+      }
+    }
+    p += n;
+  }
+}
+function drawLayer(pv, idx) {
+  const { c0, c1, r0, r1 } = pv.win, W = c1 - c0, H = r1 - r0;
+  if (W <= 0 || H <= 0) return;
+  const f = Math.max(1, Math.ceil(Math.max(W / 420, H / 300)));
+  const cw = Math.ceil(W / f), ch = Math.ceil(H / f);
+  const cv = $('layerCanvas');
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+  const g = cv.getContext('2d'), img = g.createImageData(cw, ch), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { d[i] = 20; d[i + 1] = 20; d[i + 2] = 24; d[i + 3] = 255; }
+  decodeLayer(pv, idx, f, f, cw, (o) => { o *= 4; d[o] = 232; d[o + 1] = 234; d[o + 2] = 242; });
+  g.putImageData(img, 0, 0);
+  $('layerPanelTitle').textContent = `Layer ${idx + 1} · ${((idx + 1) * pv.layerHeight).toFixed(2)} mm`;
+}
+$('layerSlider').oninput = layerShow;
+const layerStep = (d) => { const el = $('layerSlider'); el.value = String(Math.min(LS.n, Math.max(1, +el.value + d))); layerShow(); };
+$('layerUp').onclick = () => layerStep(1);
+$('layerDown').onclick = () => layerStep(-1);
+$('layerTop').onclick = () => { $('layerSlider').value = String(LS.n); layerShow(); };
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || $('layerBar').hidden) return;
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); layerStep((e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1)); }
+});
+
+// ---------------- view cube (top right): click a face to look from that side ----------------
+const cubeScene = new THREE.Scene();
+const cubeCam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+cubeCam.up.set(0, 0, 1);
+cubeScene.add(new THREE.AmbientLight(0xffffff, 2.2));
+const CUBE_SIZE = 96, CUBE_TOP = 46, CUBE_RIGHT = 10;
+const faceTex = (txt) => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#3a3d45'; g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#6b6f7a'; g.lineWidth = 6; g.strokeRect(3, 3, 122, 122);
+  g.fillStyle = '#e6e8ec'; g.font = `600 ${txt.length > 5 ? 22 : 26}px Segoe UI, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(txt, 64, 66);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+};
+// BoxGeometry is built Y-up; rotating it +90° about X makes it Z-up like the plate.
+// material order: +x, -x, +y(top), -y(bottom), +z(front), -z(back)
+const CUBE_FACES = [['RIGHT', [1, 0, 0]], ['LEFT', [-1, 0, 0]], ['TOP', [0, 0, 1]], ['BOTTOM', [0, 0, -1]], ['FRONT', [0, -1, 0]], ['BACK', [0, 1, 0]]];
+const cube = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), CUBE_FACES.map(([t]) => new THREE.MeshBasicMaterial({ map: faceTex(t) })));
+cube.rotation.x = Math.PI / 2;
+cubeScene.add(cube);
+cube.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.002, 1.002, 1.002)), new THREE.LineBasicMaterial({ color: 0x8b8f99 })));
+function renderCube() {
+  const r = view.getBoundingClientRect();
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  cubeCam.position.copy(dir.multiplyScalar(3.4));
+  cubeCam.up.copy(camera.up);
+  cubeCam.lookAt(0, 0, 0);
+  const x = r.width - CUBE_SIZE - CUBE_RIGHT, y = r.height - CUBE_TOP - CUBE_SIZE;
+  renderer.setScissorTest(true);
+  renderer.setScissor(x, y, CUBE_SIZE, CUBE_SIZE);
+  renderer.setViewport(x, y, CUBE_SIZE, CUBE_SIZE);
+  const ac = renderer.autoClear; renderer.autoClear = false;
+  renderer.clearDepth();
+  const lc = renderer.localClippingEnabled; renderer.localClippingEnabled = false;
+  renderer.render(cubeScene, cubeCam);
+  renderer.localClippingEnabled = lc; renderer.autoClear = ac;
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, r.width, r.height);
+}
+let camAnim = null;
+// capture phase: runs before the orbit controls, so the cube never also rotates the view twice.
+// Click a face = jump to that view. Press and drag on the cube = turn the plate (like ChiTuBox).
+let cubeDrag = null;
+const onCube = (e) => {
+  const r = renderer.domElement.getBoundingClientRect();
+  const lx = e.clientX - r.left - (r.width - CUBE_SIZE - CUBE_RIGHT), ly = e.clientY - r.top - CUBE_TOP;
+  return lx >= 0 && ly >= 0 && lx <= CUBE_SIZE && ly <= CUBE_SIZE ? [lx, ly] : null;
+};
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !onCube(e)) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  camAnim = null;
+  cubeDrag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, id: e.pointerId };
+  renderer.domElement.setPointerCapture(e.pointerId);
+}, { capture: true });
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!cubeDrag || e.pointerId !== cubeDrag.id) return;
+  e.stopImmediatePropagation();
+  if (!cubeDrag.moved && Math.hypot(e.clientX - cubeDrag.x0, e.clientY - cubeDrag.y0) < 4) return;
+  cubeDrag.moved = true;
+  const dx = e.clientX - cubeDrag.x, dy = e.clientY - cubeDrag.y;
+  cubeDrag.x = e.clientX; cubeDrag.y = e.clientY;
+  // orbit around the target: drag sideways turns about the vertical, up/down tilts
+  const off = camera.position.clone().sub(controls.target), R = off.length();
+  let az = Math.atan2(off.y, off.x), el = Math.asin(Math.max(-1, Math.min(1, off.z / R)));
+  az -= dx * 0.012; el = Math.max(-1.5, Math.min(1.5, el + dy * 0.012));
+  off.set(R * Math.cos(el) * Math.cos(az), R * Math.cos(el) * Math.sin(az), R * Math.sin(el));
+  camera.position.copy(controls.target).add(off);
+  camera.lookAt(controls.target);
+}, { capture: true });
+const endCubeDrag = (e) => {
+  if (!cubeDrag || e.pointerId !== cubeDrag.id) return;
+  e.stopImmediatePropagation();
+  const d = cubeDrag; cubeDrag = null;
+  try { renderer.domElement.releasePointerCapture(e.pointerId); } catch {}
+  if (!d.moved && e.type === 'pointerup') cubeClick(e);
+};
+renderer.domElement.addEventListener('pointerup', endCubeDrag, { capture: true });
+renderer.domElement.addEventListener('pointercancel', endCubeDrag, { capture: true });
+// click on a cube face: animate to that view
+function cubeClick(e) {
+  const p = onCube(e);
+  if (!p) return false;
+  const [lx, ly] = p;
+  const rc = new THREE.Raycaster();
+  rc.setFromCamera(new THREE.Vector2((lx / CUBE_SIZE) * 2 - 1, -(ly / CUBE_SIZE) * 2 + 1), cubeCam);
+  const hit = rc.intersectObject(cube, false)[0];
+  if (!hit) return true;
+  const d = new THREE.Vector3(...CUBE_FACES[hit.face.materialIndex][1]);
+  if (Math.abs(d.z) > 0.5) d.y = -0.0015; // straight up/down: keep a hint of "front" so the view isn't upside down
+  const dist = camera.position.distanceTo(controls.target);
+  const from = camera.position.clone(), to = controls.target.clone().add(d.normalize().multiplyScalar(dist));
+  camAnim = { from, to, t0: performance.now() };
+  return true;
+}
+function stepCamAnim() {
+  if (!camAnim) return;
+  const k = Math.min(1, (performance.now() - camAnim.t0) / 280), e = k * (2 - k);
+  const dist = camAnim.to.distanceTo(controls.target);
+  const p = camAnim.from.clone().lerp(camAnim.to, e).sub(controls.target).setLength(dist).add(controls.target);
+  camera.position.copy(p);
+  if (k >= 1) camAnim = null;
+}
+
+
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; view.classList.add('drag'); });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; view.classList.remove('drag'); } });
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; view.classList.remove('drag'); addFiles(e.dataTransfer.files); });
+
+buildPlate();
+buildDead();
+function setTheme(t) {
+  theme = t; localStorage.setItem('ta.theme', t);
+  document.body.classList.toggle('light', t === 'light');
+  scene.background.setHex(TH().bg);
+  $('btnTheme').textContent = t === 'light' ? '☾' : '☀';
+  $('btnTheme').title = t === 'light' ? 'Switch to dark mode' : 'Switch to light mode';
+  buildPlate(); buildDead();
+}
+$('btnTheme').onclick = () => setTheme(theme === 'light' ? 'dark' : 'light');
+setTheme(theme);
+resize();
+resetCamera();
+updateStatus();
+renderer.setAnimationLoop(() => { stepCamAnim(); controls.update(); renderer.render(scene, camera); renderCube(); });
+
+// Add a printer read from an imported file. Returns its name, or null if it already exists.
+function addPrinter(m, fileName) {
+  if (!(m.resX > 0 && m.resY > 0 && m.w > 0 && m.d > 0)) return null;
+  const same = Object.entries(PRINTERS).find(([k, p]) => k !== 'custom' && p.resX === m.resX && p.resY === m.resY && Math.abs(p.w - m.w) < 0.05 && Math.abs(p.d - m.d) < 0.05);
+  if (same) return null;
+  let name = (m.name && m.name.trim() && m.name.trim() !== 'default') ? m.name.trim() : `Printer ${m.resX}×${m.resY} (${fileName})`;
+  if (Object.values(PRINTERS).some((p) => p.name === name)) name += ` ${m.resX}×${m.resY}`;
+  const key = 'user_' + Date.now().toString(36);
+  const p = { name, w: m.w, d: m.d, h: m.h || 0, resX: m.resX, resY: m.resY, user: true };
+  userPrinters[key] = p;
+  localStorage.setItem('ta.userPrinters', JSON.stringify(userPrinters));
+  // insert before "Custom printer"
+  const rebuilt = {};
+  for (const [k, v] of Object.entries(PRINTERS)) { if (k === 'custom') rebuilt[key] = p; rebuilt[k] = v; }
+  for (const k of Object.keys(PRINTERS)) delete PRINTERS[k];
+  Object.assign(PRINTERS, rebuilt);
+  pSel.add(new Option(name, key), pSel.querySelector('option[value=custom]'));
+  return name;
+}
+
+// ---------------- build tabs ----------------
+// Each tab is a whole build: its own models, printer, resin profile and sliced file.
+// Saved in IndexedDB (models' geometry + positions), so tabs survive a reload.
+const builds = []; // { id, name, printer, w, d, resX, resY, models[], print, cam }
+let active = 0;
+const PRINTER_KEYS = ['printer', 'w', 'd', 'h', 'resX', 'resY'];
+
+function stashActive() {
+  const b = builds[active]; if (!b) return;
+  for (const k of PRINTER_KEYS) b[k] = S[k];
+  b.models = models.slice();
+  b.print = getBuildState();
+  b.hollow = S.hollowMode;
+  b.cam = { pos: camera.position.toArray(), target: controls.target.toArray() };
+}
+function applyBuild(i) {
+  active = i;
+  const b = builds[i];
+  for (const m of models) modelGroup.remove(m.mesh);
+  models.length = 0; selected.clear(); note = '';
+  for (const m of b.models) { models.push(m); modelGroup.add(m.mesh); }
+  for (const k of PRINTER_KEYS) if (b[k] != null) S[k] = b[k];
+  if (!PRINTERS[S.printer]) S.printer = 'custom';
+  pSel.value = S.printer;
+  S.hollowMode = b.hollow || 'off'; $('hollowMode').value = S.hollowMode;
+  for (const k of ['plateW', 'plateD', 'plateH', 'resX', 'resY']) $(k).value = S[{ plateW: 'w', plateD: 'd', plateH: 'h', resX: 'resX', resY: 'resY' }[k]];
+  dead = JSON.parse(localStorage.getItem(deadKey()) || '[]');
+  saveSettings(); buildPlate(); buildDead();
+  if (b.cam) { camera.position.fromArray(b.cam.pos); controls.target.fromArray(b.cam.target); controls.update(); } else resetCamera();
+  setBuildState(b.print);
+  refreshExpo();
+  colorize(); updateExportInfo(); renderTabs();
+  Promise.all(models.map((m) => m.whenReady)).then(() => { if (builds[active] === b) validate(true); });
+  localStorage.setItem('ta.activeBuild', b.id);
+}
+function switchBuild(i) {
+  if (i === active || !builds[i]) return;
+  if (deadMode) toggleDead();
+  stashActive(); saveBuild(builds[active]);
+  applyBuild(i);
+}
+// exposure test tab: shows the test cells on the plate; Slice rebuilds the test file
+function refreshExpo() {
+  for (const c of [...expoGroup.children]) { expoGroup.remove(c); disposeGroup(c); }
+  const ex = builds[active]?.expo;
+  if (!ex) return;
+  try { expoGroup.add(buildExpoPreview(ex, { w: S.w, d: S.d }, currentResin(), dead)); note = ''; }
+  catch (e) { note = e.message; }
+  updateStatus();
+}
+function newExpoBuild(params) {
+  stashActive(); saveBuild(builds[active]);
+  const ts = [...params.times].sort((a, b) => a - b);
+  const b = { id: crypto.randomUUID(), name: `Exposure test ${ts[0]}–${ts[ts.length - 1]} s`, models: [], expo: params, print: { resinIdx: getBuildState().resinIdx } };
+  for (const k of PRINTER_KEYS) b[k] = S[k];
+  builds.push(b);
+  applyBuild(builds.length - 1);
+  saveBuild(b); saveOrder();
+}
+function newBuild() {
+  stashActive(); saveBuild(builds[active]);
+  const n = builds.reduce((mx, b) => Math.max(mx, +(/^Build (\d+)$/.exec(b.name) || [0, 0])[1]), 0) + 1;
+  const b = { id: crypto.randomUUID(), name: `Build ${n}`, models: [], print: { resinIdx: getBuildState().resinIdx } };
+  for (const k of PRINTER_KEYS) b[k] = S[k];
+  builds.push(b);
+  applyBuild(builds.length - 1);
+  saveBuild(b); saveOrder();
+}
+function closeBuild(i) {
+  const b = builds[i];
+  const list = i === active ? models : b.models;
+  if (list.length && !confirm(`Close "${b.name}"? Its ${list.length} model(s) will be removed.`)) return;
+  if (i === active) stashActive();
+  for (const m of b.models) { m.mesh.geometry.dispose(); m.mesh.material.dispose(); if (m.supMesh) m.supMesh.geometry.dispose(); fire({ type: 'remove', id: m.id }); store.delGeom(m.uid); if (i === active) modelGroup.remove(m.mesh); }
+  b.models = [];
+  store.delBuild(b.id);
+  builds.splice(i, 1);
+  if (!builds.length) {
+    const nb = { id: crypto.randomUUID(), name: 'Build 1', models: [], print: { resinIdx: getBuildState().resinIdx } };
+    for (const k of PRINTER_KEYS) nb[k] = S[k];
+    builds.push(nb); saveBuild(nb);
+  }
+  if (i === active) { models.length = 0; applyBuild(Math.min(i, builds.length - 1)); }
+  else { if (i < active) active--; renderTabs(); }
+  saveOrder();
+}
+async function renameBuild(i) {
+  const b = builds[i];
+  const n = ((await askText('Build name', b.name)) || '').trim();
+  if (n) { b.name = n; renderTabs(); saveBuild(b); }
+}
+function renderTabs() {
+  const el = $('tabList');
+  el.innerHTML = '';
+  builds.forEach((b, i) => {
+    const on = i === active;
+    const cnt = b.expo ? `${b.expo.times.length} cells` : on ? models.length : b.models.length;
+    const pk = on ? S.printer : b.printer;
+    const pr = (PRINTERS[pk] || PRINTERS.custom).name.replace(/^Phrozen Sonic /, '');
+    const rn = resinName(on ? getBuildState().resinIdx : b.print?.resinIdx ?? 0);
+    const t = document.createElement('div');
+    t.className = 'tab' + (on ? ' on' : '');
+    t.title = `${b.name}\n${pr}\n${rn}\n${cnt} model(s)\nDouble-click to rename`;
+    t.innerHTML = `<span class="tn"></span><span class="tsub">${cnt} · ${pr}</span><span class="tx" title="Close build">✕</span>`;
+    t.querySelector('.tn').textContent = b.name;
+    t.onclick = (e) => { if (e.target.classList.contains('tx')) closeBuild(i); else switchBuild(i); };
+    t.ondblclick = (e) => { if (!e.target.classList.contains('tx')) renameBuild(i); };
+    el.appendChild(t);
+  });
+}
+// ---- persistence ----
+function buildRecord(b) {
+  const on = b === builds[active];
+  const list = on ? models : b.models;
+  const rec = { id: b.id, name: b.name, resinName: resinName(on ? getBuildState().resinIdx : b.print?.resinIdx ?? 0) };
+  for (const k of PRINTER_KEYS) rec[k] = on ? S[k] : b[k];
+  if (b.expo) rec.expo = b.expo;
+  rec.hollow = (on ? S.hollowMode : b.hollow) || 'off';
+  rec.models = list.map((m) => ({ uid: m.uid, name: m.name, x: m.mesh.position.x, y: m.mesh.position.y, angle: m.mesh.rotation.z, cut: m.cut || 0, lift: m.lift || 0, sup: m.sup || null, supScale: m.supScale || 1 }));
+  return rec;
+}
+function saveBuild(b) { if (b) store.putBuild(buildRecord(b)).catch((e) => console.warn('save build', e)); }
+function saveOrder() { localStorage.setItem('ta.buildOrder', JSON.stringify(builds.map((b) => b.id))); }
+let saveTimer = 0;
+function saveBuildSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { saveBuild(builds[active]); renderTabs(); }, 800); }
+
+async function restoreBuilds() {
+  const order = JSON.parse(localStorage.getItem('ta.buildOrder') || '[]');
+  const recs = (await store.getBuilds().catch(() => [])).filter((r) => r && r.id);
+  recs.sort((a, b) => (order.indexOf(a.id) + 1 || 1e9) - (order.indexOf(b.id) + 1 || 1e9));
+  const resinList = [...$('resinSel').options].map((o) => o.text);
+  for (const r of recs) {
+    const b = { id: r.id, name: r.name, hollow: r.hollow || 'off', models: [], expo: r.expo, print: { resinIdx: Math.max(0, resinList.indexOf(r.resinName)) } };
+    for (const k of PRINTER_KEYS) b[k] = r[k];
+    for (const mr of r.models || []) {
+      const g = await store.getGeom(mr.uid).catch(() => null);
+      if (!g) continue;
+      b.models.push(createModel(mr.name, g.pos, { x: mr.x, y: mr.y, angle: mr.angle, cut: mr.cut, lift: mr.lift, sup: mr.sup, supScale: mr.supScale }, mr.uid));
+    }
+    builds.push(b);
+  }
+  if (!builds.length) {
+    const b = { id: crypto.randomUUID(), name: 'Build 1', models: [], print: { resinIdx: getBuildState().resinIdx } };
+    for (const k of PRINTER_KEYS) b[k] = S[k];
+    builds.push(b);
+  }
+  const want = builds.findIndex((b) => b.id === localStorage.getItem('ta.activeBuild'));
+  applyBuild(want >= 0 ? want : 0);
+  saveOrder();
+}
+$('btnNewTab').onclick = newBuild;
+
+initPrint({
+  addPrinter,
+  renderer, scene, camera,
+  machine: () => ({ name: PRINTERS[S.printer].name, w: S.w, d: S.d, h: S.h || 235, resX: Math.round(S.resX), resY: Math.round(S.resY) }),
+  meshes: () => exportable().flatMap((m) => (m.supMesh ? [m.mesh, m.supMesh] : [m.mesh])),
+  hollow: () => ({ mode: S.hollowMode, wall: S.hollowWall, holeD: S.holeD }),
+  hasBad: () => exportable().some((m) => m.bad),
+  dead: () => dead,
+  changed: () => { refreshExpo(); saveBuildSoon(); },
+  expo: () => builds[active]?.expo || null,
+  newExpoBuild,
+  sliced: () => layerSetup(),
+  summary: () => {
+    const list = exportable();
+    return { count: list.length, bad: list.filter((m) => m.bad).length, volumeMl: list.reduce((s, m) => s + (m.vol || 0), 0), maxH: list.reduce((h, m) => Math.max(h, (m.h || 0) - (m.cut || 0) + liftOf(m)), 0) };
+  },
+});
+restoreBuilds();
+
+// test hook
+window.__ta = { models, addFiles, arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize };

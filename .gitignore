@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release/
+Teeth Plate Arranger.html
+HOME-SETUP.txt
+Start Teeth Arranger.bat
+*.log
+.DS_Store
+Thumbs.db
+.claude/
