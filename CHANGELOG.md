@@ -2,6 +2,9 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.14
+- Safer sending: the encrypted CTB that UVtools writes is checked before it goes to the printer (it must finish without errors and have the same resolution and layer count). A damaged file is no longer sent; you get a clear message instead of a greyed-out file on the printer. *Save .ctb* uses the same check.
+
 ## 1.0.13
 - Home view button now sits centred under the view cube, with a house icon.
 

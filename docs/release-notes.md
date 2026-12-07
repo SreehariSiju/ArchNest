@@ -8,7 +8,11 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.13 and 1.0.12
+## What's new in 1.0.14
+
+- Safer sending: the encrypted CTB is checked before it goes to the printer. A damaged file is no longer sent (it would show greyed out on the printer); you get a clear message instead.
+
+## New in 1.0.13 and 1.0.12
 
 - The Home view button now sits centred under the view cube.
 - **Accuracy test:** *Calibrate → Calibration test… → Accuracy test* places five 10 mm cubes, one in each corner and one in the centre. Print and measure them with calipers.

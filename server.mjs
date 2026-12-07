@@ -202,8 +202,20 @@ async function convertWithUVtools(buf, fmt) {
   const src = base + '.src.ctb', dst = base + '.' + F.ext;
   fs.writeFileSync(src, buf);
   try {
+    // Only use the output when UVtools finished without an error: a half-written file shows greyed out on the printer.
     await new Promise((ok, fail) => execFile(exe, ['convert', src, F.target, dst, ...F.args], { maxBuffer: 64 << 20, timeout: 600000 },
-      (err, stdout, stderr) => (fs.existsSync(dst) ? ok() : fail(new Error('UVtools could not convert: ' + (stderr || err?.message || stdout).trim().slice(-300))))));
+      (err, stdout, stderr) => (!err && fs.existsSync(dst) ? ok() : fail(new Error('UVtools could not convert: ' + (stderr || err?.message || stdout || 'no output file').trim().split(String.fromCharCode(10))[0].trim().slice(0, 300))))));
+    // Read the converted file back: it must open and have the same resolution and layer count as the original.
+    const props = async (file) => {
+      const out = await new Promise((ok, fail) => execFile(exe, ['print-properties', file, '--partial-mode'], { maxBuffer: 64 << 20, timeout: 180000 },
+        (err, stdout, stderr) => (err && !stdout ? fail(new Error(stderr || err.message)) : ok(stdout))));
+      const P = {};
+      for (const line of out.split(/\r?\n/)) { const m = /^([A-Za-z0-9]+): (.*)$/.exec(line); if (m && !(m[1] in P)) P[m[1]] = m[2]; }
+      return P;
+    };
+    const [a, b] = await Promise.all([props(src), props(dst)]);
+    for (const k of ['ResolutionX', 'ResolutionY', 'LayerCount'])
+      if (!b[k] || a[k] !== b[k]) throw new Error(`UVtools wrote a damaged file (${k}: ${b[k] || 'missing'}, expected ${a[k]}). Nothing was sent; try again.`);
     return fs.readFileSync(dst);
   } finally { fs.rmSync(src, { force: true }); fs.rmSync(dst, { force: true }); }
 }

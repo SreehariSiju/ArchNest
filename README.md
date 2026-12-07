@@ -95,6 +95,9 @@ Please don't upload patient files or names. A screenshot or a photo of the print
 
 ## What's new
 
+**1.0.14**
+- Safer sending: the encrypted file is checked before it goes to the printer, so a damaged file is never sent.
+
 **1.0.13**
 - Home view button centred under the view cube.
 
