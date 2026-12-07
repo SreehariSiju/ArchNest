@@ -4,7 +4,7 @@ import { sliceModels } from './slicer.js';
 import { buildCTB } from './ctb.js';
 import { buildEncryptedCTB, parseEncryptedCtb } from './ctbenc.js';
 import { plateName } from './naming.js';
-import { parseChituCfg, parseChituCfgx, parseCtb, fromProps } from './importers.js';
+import { parseChituCfg, parseChituCfgx, parseCtb } from './importers.js';
 import { buildExposureTest, drawPlan } from './exposure.js';
 import { askText, askConfirm, showAlert } from './ask.js';
 
@@ -190,7 +190,7 @@ export function updateSummary() {
     return;
   }
   const sm = ctx.summary();
-  $('sumKind').textContent = sm.count ? '(estimate – slice for exact)' : '';
+  $('sumKind').textContent = '';
   if (!sm.count) { $('summary').innerHTML = '<span class="dim" style="grid-column:1/-1">Nothing on the plate yet.</span>'; return; }
   const nL = Math.max(1, Math.ceil(sm.maxH / r.layerHeight - 1e-6));
   const g = sm.volumeMl * r.density;
@@ -282,11 +282,6 @@ async function saveCtb() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = last.name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-}
-let capsCache = null;
-async function getCaps() {
-  if (!capsCache) capsCache = await fetch('/api/caps').then((r) => r.json()).catch(() => ({}));
-  return capsCache;
 }
 
 // ---------------- send to printer ----------------
@@ -412,6 +407,61 @@ function printerRow({ p, st, off }) {
     `<div class="bar"><div style="width:${pct.toFixed(1)}%"></div></div>` +
     `<div class="pstInfo"><span>${Math.round(pct)}% · layer ${L}/${T}</span><span>${eta}</span></div></div>`;
 }
+// ---------------- print finished: sound + notification ----------------
+// Each printer's running job is remembered by its TaskId; when that job reports Finished (9)
+// the chime plays once, even if a poll or two was missed in between.
+let finishSound = localStorage.getItem('ta.finishSound') !== '0';
+const running = new Map(); // printer mb -> TaskId of the job seen printing
+const announced = new Set(JSON.parse(localStorage.getItem('ta.announced') || '[]'));
+function syncSoundBtn() {
+  const b = $('btnFinishSound'); if (!b) return;
+  b.textContent = finishSound ? '🔔' : '🔕';
+  b.classList.toggle('off', !finishSound);
+  b.title = finishSound ? 'Sound when a print finishes: on (click to turn off)' : 'Sound when a print finishes: off (click to turn on)';
+}
+let audioCtx = null;
+export function playChime() {
+  try {
+    audioCtx = audioCtx || new AudioContext();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const t0 = audioCtx.currentTime + 0.05;
+    // two rounds of a rising three-note bell (C6 E6 G6)
+    [0, 1.1].forEach((r) => [1046.5, 1318.5, 1568].forEach((f, i) => {
+      const t = t0 + r + i * 0.16;
+      for (const [mul, vol] of [[1, 0.25], [2.01, 0.06]]) {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = 'sine'; o.frequency.value = f * mul;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+        o.connect(g).connect(audioCtx.destination);
+        o.start(t); o.stop(t + 0.95);
+      }
+    }));
+  } catch {}
+}
+function printFinished(p, file) {
+  const name = p.name.split(' – ')[0] || p.name;
+  if (finishSound) playChime();
+  try { new Notification(`${name}: print finished`, { body: file || '', silent: true }); } catch {}
+}
+function watchFinish(rows) {
+  for (const { p, st } of rows) {
+    if (!st) continue; // offline for now: keep what we knew
+    const pi = st.PrintInfo || {}, cur = st.CurrentStatus || [];
+    const task = pi.TaskId || pi.Filename;
+    if (!task) continue;
+    const busy = cur.includes(1) || [1, 2, 3, 4, 5, 6, 7, 10].includes(pi.Status);
+    if (busy) { running.set(p.mb, task); continue; }
+    if (pi.Status === 9 && running.get(p.mb) === task && !announced.has(task)) {
+      announced.add(task);
+      localStorage.setItem('ta.announced', JSON.stringify([...announced].slice(-50)));
+      printFinished(p, pi.Filename);
+    }
+    running.delete(p.mb);
+  }
+}
+
 let pollTimer = 0, lastScan = 0;
 async function pollPrinters() {
   clearTimeout(pollTimer);
@@ -424,6 +474,7 @@ async function pollPrinters() {
   if (list.length && (await checkHelper())) {
     const rows = await Promise.all(list.map(printerState));
     $('printerStatus').innerHTML = rows.map(printerRow).join('');
+    watchFinish(rows);
     $('printersCard').hidden = false;
   } else $('printersCard').hidden = true;
   pollTimer = setTimeout(pollPrinters, document.hidden ? 60000 : 15000);
@@ -434,15 +485,20 @@ async function forgetPrinter() {
   if (!netPrinters[i] || !(await askConfirm('It can be found again with Find printers.', { title: `Remove ${netPrinters[i].name} from the list?`, ok: 'Remove' }))) return;
   netPrinters.splice(i, 1); saveNet(); renderNetList();
 }
+let lastSent = null; // { ip, name, start, at }: warns before the same file goes to the same printer twice
 async function doSend() {
   const p = netPrinters[+$('sendPrinter').value];
   if (!p || !last) return;
   if (p.resX && (p.resX !== last.resX || p.resY !== last.resY)) { showAlert(`This file was sliced for ${last.resX}×${last.resY} but ${p.name} is ${p.resX}×${p.resY}. Pick the matching printer in the Printer box and slice again.`); return; }
   let fmt = sendFormat(p);
   if (fmt === 'ctbenc' && !last.ctb) fmt = 'ctb';
-  if (fmt !== 'ctb' && fmt !== 'ctbenc' && !(await getCaps()).convert) { showAlert(`${p.name} only accepts .${fmt} files, which ArchNest can't write yet. Pick "Encrypted CTB" or "Plain CTB" under File type if the printer also reads CTB, or save an STL and slice it in the printer's own software.`); return; }
+  if (fmt !== 'ctb' && fmt !== 'ctbenc') { showAlert(`${p.name} only accepts .${fmt} files, which ArchNest can't write yet. Pick "Encrypted CTB" or "Plain CTB" under File type if the printer also reads CTB, or save an STL and slice it in the printer's own software.`); return; }
   let name = ($('sendName').value.trim() || last.name).replace(/\.[^.]+$/, '') + '.' + (fmt === 'ctbenc' ? 'ctb' : fmt);
   const start = $('sendStart').checked;
+  if (lastSent && lastSent.ip === p.ip && lastSent.name === name && Date.now() - lastSent.at < 30 * 60000) {
+    const mins = Math.max(1, Math.round((Date.now() - lastSent.at) / 60000));
+    if (!(await askConfirm(`"${name}" was already sent to ${p.name} ${mins} min ago${lastSent.start ? ' and the print was started' : ''}.\n\nSend it again?`, { title: 'Already sent', ok: 'Send again' }))) return;
+  }
   if (start && !(await askConfirm(`"${name}" is uploaded to ${p.name} and the print starts right away.\n\nMake sure the vat has resin and the build plate is clean.`, { title: 'Start printing now?', ok: 'Upload and start' }))) return;
   $('btnDoSend').disabled = true;
   const log = (t) => { $('sendLog').textContent = t; };
@@ -467,7 +523,7 @@ async function doSend() {
           log(`Uploading… ${(m.done / 1048576).toFixed(1)} / ${(m.total / 1048576).toFixed(1)} MB` + (rate ? ` · ${(rate / 1024).toFixed(0)} KB/s · ${eta >= 60 ? Math.floor(eta / 60) + ' min ' : ''}${eta % 60} s left` : ''));
         }
         else if (m.step === 'error') log('❌ ' + m.msg);
-        else if (m.step === 'done') log(start ? '✅ Uploaded and print started.' : `✅ Uploaded "${name}" to ${p.name}. Start it from the printer screen.`);
+        else if (m.step === 'done') { lastSent = { ip: p.ip, name, start, at: Date.now() }; log(start ? '✅ Uploaded and print started.' : `✅ Uploaded "${name}" to ${p.name}. Start it from the printer screen.`); }
         else if (m.msg) log(m.msg);
       }
     }
@@ -495,12 +551,7 @@ async function readSettingsFile(file) {
     const r = parseCtb(buf, name) || (await parseEncryptedCtb(buf, name));
     if (r) return [r];
   }
-  // other sliced formats: read through the local helper when it can
-  if (!(await checkHelper()) || !(await getCaps()).convert) throw new Error(`ArchNest can't read .${ext} files yet. Import a ChiTuBox .cfgx profile or a .ctb file instead.`);
-  const res = await fetch('/api/inspect?name=' + encodeURIComponent(name), { method: 'POST', body: buf });
-  const j = await res.json();
-  if (!res.ok) throw new Error(j.error || 'Could not read the file');
-  return [fromProps(j, name)];
+  throw new Error(`ArchNest can't read .${ext} files yet. Import a ChiTuBox .cfgx profile or a .ctb file instead.`);
 }
 
 async function importFile(file) {
@@ -530,6 +581,9 @@ async function importFile(file) {
 export function initPrint(c) {
   ctx = c;
   setTimeout(pollPrinters, 1500);
+  syncSoundBtn();
+  // turning the sound on plays it once, so you hear what it sounds like
+  $('btnFinishSound').onclick = () => { finishSound = !finishSound; localStorage.setItem('ta.finishSound', finishSound ? '1' : '0'); syncSoundBtn(); if (finishSound) playChime(); };
   renderResinSelect();
   $('resinSel').onchange = () => { resinIdx = +$('resinSel').value; saveResins(); invalidate(); ctx.changed && ctx.changed(); };
   $('btnResin').onclick = openResinPage;

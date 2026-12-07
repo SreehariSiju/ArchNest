@@ -41,7 +41,7 @@
         </div>
         <div class="btns">
           <button id="btnResinAdd" title="New resin profile with default values">+ New resin</button>
-          <button id="btnResinImport" title="Import from a ChituBox/Phrozen profile (.cfgx, .cfg), a sliced file (.ctb, .prz, .goo, .pwmx…) or an exported .json">Import…</button>
+          <button id="btnResinImport" title="Import from a ChituBox/Phrozen profile (.cfgx, .cfg), a sliced .ctb file or an exported .json">Import…</button>
         </div>
         <input id="resinFile" type="file" multiple hidden />
         <div id="infoJob" class="kv"></div>
@@ -237,7 +237,7 @@
         </div>
       </div>
       <div class="card" id="printersCard" hidden>
-        <div class="cardHead">Printers <span class="hint">live</span></div>
+        <div class="cardHead">Printers <span class="hint">live</span><button id="btnFinishSound" class="soundBtn" title="Sound when a print finishes">🔔</button></div>
         <div id="printerStatus"></div>
       </div>
     </aside>

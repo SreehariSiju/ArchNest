@@ -127,7 +127,11 @@ button.danger { color: #e07272; }
 /* right info panel */
 #info { width: 290px; flex: none; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
-.cardHead { font-weight: 600; color: var(--strong); margin-bottom: 6px; font-size: 13px; }
+.cardHead { font-weight: 600; color: var(--strong); margin-bottom: 6px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.cardHead .hint { min-width: 0; }
+.soundBtn { margin-left: auto; flex: none; padding: 0 6px; min-height: 0; height: 22px; font-size: 13px; line-height: 1; background: transparent; border: 1px solid transparent; }
+.soundBtn:hover { border-color: var(--line, #444); }
+.soundBtn.off { opacity: .45; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; margin-top: 6px; }
 .kv .k { color: var(--muted2); }
 .kv .v { text-align: right; color: var(--text2); }
@@ -198,7 +202,7 @@ h1 .logo { width: 22px; height: 22px; vertical-align: -5px; margin-right: 7px; }
 .pstInfo { flex-wrap: wrap; row-gap: 2px; }
 .pstInfo span { white-space: nowrap; }
 
-.sumRefresh { float: right; padding: 0 7px; min-height: 0; height: 20px; line-height: 18px; font-size: 13px; }
+.sumRefresh { margin-left: auto; flex: none; padding: 0 7px; min-height: 0; height: 20px; line-height: 18px; font-size: 13px; }
 
 .seg { display: flex; gap: 2px; margin: 8px 0 6px; }
 .seg button { flex: 1; padding: 5px 2px; font-size: 12px; white-space: nowrap; }

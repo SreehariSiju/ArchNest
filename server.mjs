@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { exec, execFile } from 'node:child_process';
+import { exec } from 'node:child_process';
 
 const PORT = Number(process.env.PORT) || 5180;
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -96,6 +96,9 @@ function sdcpRequest(ip, info, cmd, data, waitMs = 8000) {
     };
   });
 }
+// Phrozen printers close port 3030 for a while after a print starts: say so instead of ECONNREFUSED
+const refusedMsg = (ip) => `The printer at ${ip} is not accepting connections right now. This happens for a short while after a print starts. Wait a minute and try again.`;
+const isRefused = (e) => /ECONNREFUSED/.test(String(e?.message || e)) || e?.code === 'ECONNREFUSED' || e?.cause?.code === 'ECONNREFUSED';
 async function getInfo(ip, id, mainboardId) {
   if (id && mainboardId) return { Id: id, Data: { MainboardID: mainboardId, MainboardIP: ip } };
   const j = await identify(ip);
@@ -136,7 +139,7 @@ async function upload(ip, name, buf, onProgress) {
     let r;
     for (let attempt = 0; attempt < 3; attempt++) {
       try { r = await postChunk(ip, fields, name, part); break; }
-      catch (e) { if (attempt === 2) throw new Error(`Upload failed: ${e.message}`); await new Promise((q) => setTimeout(q, 1000)); }
+      catch (e) { if (attempt === 2) throw new Error(isRefused(e) ? refusedMsg(ip) : `Upload failed: ${e.message}`); await new Promise((q) => setTimeout(q, isRefused(e) ? 3000 : 1000)); }
     }
     if (!r.ok || r.body.success === false) throw new Error(`Printer refused upload: ${JSON.stringify(r.body.messages || r.body)}`);
     onProgress(Math.min(off + CHUNK, buf.length), buf.length);
@@ -189,47 +192,6 @@ async function legacyCommand(ip, cmd, ms = 5000) {
   try { return await s.send(cmd, ms); } finally { s.close(); }
 }
 
-// ---------- file conversion through an installed converter (for printers that want .goo, .prz, .pwmx …) ----------
-// fmt 'ctbenc' = encrypted CTB (what ChituBox sends; required by e.g. Phrozen Revo firmware)
-const FORMATS = { ctbenc: { target: 'CTBEncryptedFile', ext: 'ctb', args: ['-v', '5'] } };
-async function convertFile(buf, fmt) {
-  const F = FORMATS[fmt] || { target: fmt, ext: fmt, args: [] };
-  const exe = findConverter();
-  if (!exe) throw new Error(`ArchNest can't write .${F.ext} files for this printer yet.`);
-  const base = path.join(os.tmpdir(), `ta_conv_${Date.now()}`);
-  const src = base + '.src.ctb', dst = base + '.' + F.ext;
-  fs.writeFileSync(src, buf);
-  try {
-    // Only use the output when the converter finished without an error: a half-written file shows greyed out on the printer.
-    await new Promise((ok, fail) => execFile(exe, ['convert', src, F.target, dst, ...F.args], { maxBuffer: 64 << 20, timeout: 600000 },
-      (err, stdout, stderr) => (!err && fs.existsSync(dst) ? ok() : fail(new Error('Could not prepare the file: ' + (stderr || err?.message || stdout || 'no output file').trim().split(String.fromCharCode(10))[0].trim().slice(0, 300))))));
-    // Read the converted file back: it must open and have the same resolution and layer count as the original.
-    const props = async (file) => {
-      const out = await new Promise((ok, fail) => execFile(exe, ['print-properties', file, '--partial-mode'], { maxBuffer: 64 << 20, timeout: 180000 },
-        (err, stdout, stderr) => (err && !stdout ? fail(new Error(stderr || err.message)) : ok(stdout))));
-      const P = {};
-      for (const line of out.split(/\r?\n/)) { const m = /^([A-Za-z0-9]+): (.*)$/.exec(line); if (m && !(m[1] in P)) P[m[1]] = m[2]; }
-      return P;
-    };
-    const [a, b] = await Promise.all([props(src), props(dst)]);
-    for (const k of ['ResolutionX', 'ResolutionY', 'LayerCount'])
-      if (!b[k] || a[k] !== b[k]) throw new Error(`The prepared file is damaged (${k}: ${b[k] || 'missing'}, expected ${a[k]}). Nothing was sent; try again.`);
-    return fs.readFileSync(dst);
-  } finally { fs.rmSync(src, { force: true }); fs.rmSync(dst, { force: true }); }
-}
-
-function findConverter() {
-  const home = process.env.HOME || process.env.USERPROFILE || '';
-  const c = [process.env.UVTOOLS,
-    // Windows
-    'C:/Program Files/UVtools/UVtoolsCmd.exe', path.join(process.env.LOCALAPPDATA || '', 'Programs/UVtools/UVtoolsCmd.exe'),
-    // macOS
-    '/Applications/UVtools.app/Contents/MacOS/UVtoolsCmd', path.join(home, 'Applications/UVtools.app/Contents/MacOS/UVtoolsCmd'),
-    // Linux (install script puts it in /opt or ~/Applications; also anything on PATH)
-    '/opt/uvtools/UVtoolsCmd', '/usr/bin/UVtoolsCmd', '/usr/local/bin/UVtoolsCmd', path.join(home, 'Applications/UVtools/UVtoolsCmd'),
-    ...(process.env.PATH || '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, process.platform === 'win32' ? 'UVtoolsCmd.exe' : 'UVtoolsCmd'))];
-  return c.find((x) => x && fs.existsSync(x));
-}
 
 // ---------- HTTP server ----------
 function readBody(req) {
@@ -259,35 +221,10 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/identify' && !list.length) return json(res, 404, { error: `No printer answered at ${q.ip}.` });
       return json(res, 200, list);
     }
-    if (url.pathname === '/api/convert' && req.method === 'POST') {
-      const out = await convertFile(await readBody(req), (q.fmt || 'ctbenc').replace(/[^a-z0-9]/gi, '').toLowerCase());
-      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
-      res.end(out);
-      return;
-    }
-    if (url.pathname === '/api/caps') return json(res, 200, { convert: !!findConverter() });
     if (url.pathname === '/api/status') {
       const info = await getInfo(q.ip, q.id, q.mb);
       const r = await sdcpRequest(q.ip, info, 0, {}, 5000);
       return json(res, 200, { info, status: r.status });
-    }
-    if (url.pathname === '/api/inspect' && req.method === 'POST') {
-      const exe = findConverter();
-      if (!exe) return json(res, 400, { error: `ArchNest can't read this file type yet.` });
-      const ext = (path.extname(q.name || '') || '.bin').replace(/[^.\w]/g, '');
-      const tmp = path.join(os.tmpdir(), `ta_inspect_${Date.now()}${ext}`);
-      fs.writeFileSync(tmp, await readBody(req));
-      try {
-        const out = await new Promise((ok, fail) => execFile(exe, ['print-properties', tmp, '--partial-mode'], { maxBuffer: 64 << 20, timeout: 180000 },
-          (err, stdout, stderr) => (err && !stdout ? fail(new Error(stderr || err.message)) : ok(stdout))));
-        const props = {};
-        for (const line of out.split(/\r?\n/)) {
-          const m = /^([A-Za-z0-9]+): (.*)$/.exec(line);
-          if (m && !(m[1] in props)) props[m[1]] = m[2];
-        }
-        if (!props.ResolutionX) return json(res, 400, { error: 'Could not read this file.' });
-        return json(res, 200, props);
-      } finally { fs.rmSync(tmp, { force: true }); }
     }
     if (url.pathname === '/api/files') {
       const info = await getInfo(q.ip, q.id, q.mb);
@@ -302,11 +239,7 @@ const server = http.createServer(async (req, res) => {
         let name = (q.name || 'plate.ctb').replace(/[\\/:*?"<>|]/g, '_');
         let data = buf;
         const fmt = (q.fmt || 'ctb').toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (fmt !== 'ctb') {
-          say({ step: 'convert', msg: 'Preparing the file for the printer…' });
-          data = await convertFile(buf, fmt);
-          name = name.replace(/\.[^.]+$/, '') + '.' + (FORMATS[fmt]?.ext || fmt);
-        }
+        if (fmt !== 'ctb') throw new Error(`ArchNest can't write .${fmt} files.`);
         if (q.proto === 'legacy') {
           say({ step: 'connect', msg: `Contacting ChiTu WiFi printer at ${q.ip}…` });
           await legacyUpload(q.ip, name, data, (done, total) => say({ step: 'upload', done, total }));
@@ -323,9 +256,14 @@ const server = http.createServer(async (req, res) => {
         say({ step: 'connect', msg: `Contacting printer at ${q.ip}…` });
         const info = await getInfo(q.ip, q.id, q.mb);
         if (q.start === '1') {
-          const st = await sdcpRequest(q.ip, info, 0, {}, 5000).catch(() => null);
+          let st = null;
+          for (let attempt = 0; attempt < 3 && !st; attempt++) {
+            st = await sdcpRequest(q.ip, info, 0, {}, 5000).catch(() => null); // not reachable: the upload below reports why
+            if (!st && attempt < 2) await new Promise((r) => setTimeout(r, 3000));
+          }
           const cur = st?.status?.CurrentStatus || [];
-          if (cur.length && !cur.includes(0)) throw new Error('Printer is busy (printing or working). Upload cancelled.');
+          const file = st?.status?.PrintInfo?.Filename;
+          if (cur.length && !cur.includes(0)) throw new Error(`Printer is busy${file ? ` printing "${file}"` : ' (printing or working)'}. Nothing was sent. Untick "Start printing right after upload" to only upload the file.`);
         }
         await upload(q.ip, name, data, (done, total) => say({ step: 'upload', done, total }));
         say({ step: 'uploaded', msg: `Uploaded ${name}` });

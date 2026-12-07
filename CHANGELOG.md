@@ -2,6 +2,13 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.19
+- **Sound when a print finishes:** a chime and a Windows notification when a printer you sent to reports *Finished*. Turn it on or off with the 🔔 button in the *Printers* card.
+- **No accidental double send:** sending the same file to the same printer again within 30 minutes asks first.
+- Summary card: the refresh button sits on the title line again, and the "estimate – slice for exact" note is gone (estimates still show ≈).
+- Works the same on every computer: ArchNest no longer looks for other programs installed on the PC; everything it needs is built in.
+- Clearer message when a printer refuses the connection for a short while after starting a print, instead of `ECONNREFUSED`.
+
 ## 1.0.18
 - **Add and delete printers.** *+ New printer* under the printer list adds a printer by name; set its resolution and build size below and it keeps them. *Delete* removes the selected printer (built-in ones too; *Restore built-in* brings them back).
 

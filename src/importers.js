@@ -154,25 +154,3 @@ export function parseCtb(buf, fileName) {
   }
   return { profile: p, machine, source: `Chitubox file v${ver}` };
 }
-
-// ---------- print properties from the local helper (other sliced formats) ----------
-export function fromProps(P, fileName) {
-  const g = (k, d = 0) => num(P[k], d);
-  const p = {
-    name: (P.MaterialName && P.MaterialName.trim()) || fileName.replace(/\.[^.]+$/, ''),
-    layerHeight: g('LayerHeight', 0.05), bottomCount: g('BottomLayerCount', 4), transitionCount: g('TransitionLayerCount'),
-    exposure: g('ExposureTime', 3), bottomExposure: g('BottomExposureTime', 30),
-    pwm: g('LightPWM', 255) || 255, bottomPwm: g('BottomLightPWM', 255) || 255,
-    bottomWaitBefore: g('BottomWaitTimeBeforeCure') + g('BottomLightOffDelay'), waitBefore: g('WaitTimeBeforeCure') + g('LightOffDelay'),
-    bottomWaitAfterCure: g('BottomWaitTimeAfterCure'), waitAfterCure: g('WaitTimeAfterCure'),
-    bottomWaitAfterLift: g('BottomWaitTimeAfterLift'), waitAfterLift: g('WaitTimeAfterLift'),
-  };
-  for (const [pre, k] of [['b', 'Bottom'], ['n', '']]) {
-    p[pre + 'LiftH1'] = g(k + 'LiftHeight'); p[pre + 'LiftS1'] = g(k + 'LiftSpeed', 60);
-    p[pre + 'LiftH2'] = g(k + 'LiftHeight2'); p[pre + 'LiftS2'] = g(k + 'LiftSpeed2') || p[pre + 'LiftS1'];
-    p[pre + 'RetS1'] = g(k + 'RetractSpeed', 150); p[pre + 'RetH2'] = g(k + 'RetractHeight2'); p[pre + 'RetS2'] = g(k + 'RetractSpeed2') || p[pre + 'RetS1'];
-  }
-  if (P.MaterialGrams && P.MaterialMilliliters && num(P.MaterialMilliliters) > 0) p.density = r2(num(P.MaterialGrams) / num(P.MaterialMilliliters));
-  const machine = { name: P.MachineName, resX: g('ResolutionX'), resY: g('ResolutionY'), w: g('DisplayWidth'), d: g('DisplayHeight'), h: g('MachineZ') };
-  return { profile: p, machine, source: `${(fileName.split('.').pop() || '').toUpperCase()} file` };
-}

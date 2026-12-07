@@ -1,4 +1,4 @@
-// ArchNest desktop app: runs the local helper (printer network, UVtools) inside the app
+// ArchNest desktop app: runs the local helper (printer network) inside the app
 // and shows the UI in its own window.
 import { app, BrowserWindow, shell, Menu, dialog, ipcMain } from 'electron';
 import fs from 'node:fs/promises';
