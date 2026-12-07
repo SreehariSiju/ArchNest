@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { parseSTL, buildBinarySTL } from './stl.js';
 import { layFlat, flip, recenter, repairMesh, baseFlatness } from './geom.js';
+import { cutBelow } from './cutmesh.js';
+import { plateName } from './naming.js';
 import { request, fire } from './client.js';
 import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice } from './print.js';
 import * as store from './store.js';
@@ -760,12 +762,26 @@ async function exportSTL() {
   const list = exportable();
   if (!list.length) { showAlert('Nothing on the plate to export.'); return; }
   if (list.some((m) => m.bad) && !(await askConfirm('Some models are red (overlapping, over the plate edge or on a dead zone).', { title: 'Export anyway?', ok: 'Export' }))) return;
-  const parts = list.flatMap((m) => { m.mesh.updateMatrixWorld(true); const p = [{ pos: m.pos, matrix: m.mesh.matrixWorld }]; if (m.supMesh) p.push({ pos: m.supMesh.geometry.attributes.position.array, matrix: m.supMesh.matrixWorld }); return p; });
+  // Each model is cut where ArchNest cuts it when slicing (the plate, or the support height for a
+  // cut model on supports) and the cut is closed with a flat base, so other slicers get the same
+  // solid model: no buried part below the plate and no open base.
+  const ident = new THREE.Matrix4();
+  const parts = list.flatMap((m) => {
+    m.mesh.updateMatrixWorld(true);
+    const e = m.mesh.matrixWorld.elements, src = m.pos, world = new Float32Array(src.length);
+    for (let i = 0; i < src.length; i += 3) {
+      const x = src[i], y = src[i + 1], z = src[i + 2];
+      world[i] = e[0] * x + e[4] * y + e[8] * z + e[12]; world[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; world[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+    }
+    const p = [{ pos: cutBelow(world, liftOf(m)), matrix: ident }];
+    if (m.supMesh) { m.supMesh.updateMatrixWorld(true); p.push({ pos: m.supMesh.geometry.attributes.position.array, matrix: m.supMesh.matrixWorld }); }
+    return p;
+  });
   const buf = buildBinarySTL(parts);
   const d = new Date(), p = (n) => String(n).padStart(2, '0');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([buf], { type: 'model/stl' }));
-  a.download = `plate_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}_${list.length}pcs.stl`;
+  a.download = `${plateName(list.map((m) => m.name), d)}.stl`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

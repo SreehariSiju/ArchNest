@@ -2,6 +2,10 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.17
+- **Export STL: solid, flat base.** Each model is cut at the plate (or at the support height for a cut model on supports), exactly where ArchNest cuts it when slicing, and the cut is closed with a flat base, including the ring-shaped base of hollow models. Before, the exported file still had the part below the plate, which ChiTuBox showed red and PreForm sliced into thin slivers on the first layers.
+- The exported STL is named after the models, the same way as the sliced file.
+
 ## 1.0.16
 - **File names from the model names.** Lab files named like `<patient>_<Upper|Lower>_<step>` (with or without *Final*, *Model* and so on) give plate names like `Angel L(0-5).ctb`, or `Angel L(0-2) U(1-3), Ben U5.ctb` for several patients. Step numbers are shortened to ranges, and very long names end in `+3 more`. Other models are counted (`+2 other`); with no such names at all the plate gets a date-based name as before. The name can still be changed in the Send window.
 

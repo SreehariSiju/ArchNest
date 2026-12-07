@@ -95,6 +95,9 @@ Please don't upload patient files or names. A screenshot or a photo of the print
 
 ## What's new
 
+**1.0.17**
+- **Export STL gives a solid, flat base:** models are cut where ArchNest cuts them and the base is closed, so ChiTuBox, PreForm and other slicers show the same model ArchNest prints (before, the part below the plate was still in the file and showed red or as slivers on the first layer). The STL file is named after the models, like the sliced file.
+
 **1.0.16**
 - **File names from your models:** a plate of `Angel_Lower_0` … `Angel_Lower_5` is saved as `Angel L(0-5).ctb`. Several patients: `Angel L(0-2) U1, Ben U5.ctb`. Models without a patient/upper/lower/number name get a date-based name.
 
