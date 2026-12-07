@@ -8,7 +8,14 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## New since 1.0.3
+## What's new in 1.0.12
+
+- **Accuracy test:** *Calibrate → Calibration test… → Accuracy test* places five 10 mm cubes, one in each corner and one in the centre. Print and measure them with calipers.
+- **Home view** button (⌂) next to the view cube: the whole plate at a slant from the front.
+- **Check for updates** in the app (bottom of the left panel). ArchNest also tells you when a new version is out.
+- A fresh install starts with one generic resin profile. Your existing profiles are kept.
+
+## Earlier highlights
 
 **Vent holes for hollow models (1.0.7 – 1.0.9)**
 - New *Holes* tool: auto place, click to add, click to remove.

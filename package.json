@@ -1,6 +1,6 @@
 {
   "name": "archnest",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "description": "ArchNest - nest dental arches on resin printer plates, slice to CTB and send to the printer",
   "main": "electron/main.mjs",
   "scripts": {

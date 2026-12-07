@@ -8,9 +8,10 @@ import { askText, askConfirm, showAlert } from './ask.js';
 
 const $ = (id) => document.getElementById(id);
 
-// Defaults taken from the settings this 16K printer has actually printed with (ChituBox history).
+// Values for a new resin profile: a safe general starting point for a standard resin at 0.1 mm.
+// Tune exposure for your resin with Calibrate → Resin exposure test.
 const DEFAULT_RESIN = {
-  name: 'JAMG HE Orthodontic Model – 0.1 mm',
+  name: 'Standard resin – 0.1 mm',
   layerHeight: 0.1, bottomCount: 4, transitionCount: 6,
   exposure: 2.8, bottomExposure: 30,
   waitBefore: 3, bottomWaitBefore: 3, waitAfterCure: 0, bottomWaitAfterCure: 0, waitAfterLift: 0, bottomWaitAfterLift: 0,
@@ -61,11 +62,8 @@ const FORM = [
   ]],
 ];
 
-// Starting profiles: exposures seen on the printers' current jobs (Dec 2026).
-const START_PROFILES = [
-  { ...DEFAULT_RESIN, name: 'JAMG HE Ortho – 16K – 0.1 mm – 4.5 s', exposure: 4.5 },
-  { ...DEFAULT_RESIN, name: 'JAMG HE Ortho – 14K – 0.1 mm – 4 s', exposure: 4 },
-];
+// A fresh install starts with one generic profile; labs add their own resins (or import them).
+const START_PROFILES = [{ ...DEFAULT_RESIN }];
 let resins = JSON.parse(localStorage.getItem('ta.resins') || 'null') || structuredClone(START_PROFILES);
 let resinIdx = Math.min(+localStorage.getItem('ta.resinIdx') || 0, resins.length - 1);
 const saveResins = () => { localStorage.setItem('ta.resins', JSON.stringify(resins)); localStorage.setItem('ta.resinIdx', String(resinIdx)); };

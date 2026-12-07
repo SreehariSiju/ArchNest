@@ -35,7 +35,7 @@ ArchNest takes your dental STL files and turns them into a ready-to-print plate 
 | **Slice** | Writes the `.ctb` print file itself, in seconds, on your graphics card. Prints come out the right way round. |
 | **Check** | Models that touch, hang over the edge or sit on a damaged LCD spot turn red. Floating parts are found after slicing. |
 | **Send** | Uploads to the printer over WiFi (25 MB in about 25 s) and can start the print. |
-| **Calibrate** | Exposure test print to dial in a new resin. |
+| **Calibrate** | Exposure test to dial in a new resin, or an accuracy test (five 10 mm cubes) to check the printer prints true to size. |
 | **Work your way** | Several plates in tabs, undo/redo, copy/paste, light and dark mode. |
 
 New in this version: see [What's new](#whats-new) or the full [CHANGELOG](CHANGELOG.md).
@@ -94,6 +94,12 @@ Please don't upload patient files or names. A screenshot or a photo of the print
 ---
 
 ## What's new
+
+**1.0.12**
+- **Accuracy test:** *Calibrate → Calibration test… → Accuracy test* puts five 10 mm cubes on a new plate, one in each corner and one in the centre. Print them and measure with calipers to see how true to size your printer is across the whole plate.
+- **Home view** button (⌂) next to the view cube: the whole plate at a slant from the front, in one click.
+- **Check for updates** at the bottom of the left panel. ArchNest also checks once when it starts and tells you when a new version is out.
+- A fresh install starts with one generic resin profile to adjust for your resin.
 
 **1.0.10**
 - **Feedback** button in the app: share your experience, report a problem or suggest a feature in a few clicks.
@@ -172,6 +178,7 @@ The left panel holds everything about *how* you print.
 - Shows the LCD resolution, build volume and pixel size.
 
 **Job settings (resin profiles)**
+- A fresh install starts with one generic profile (*Standard resin – 0.1 mm*). Adjust it for your resin, run the exposure test, or import your ChiTuBox profile.
 - Save as many resin profiles as you like, and switch between them in one click.
 - **Settings…** opens the full profile:
 
@@ -249,13 +256,17 @@ Vent holes for hollow models, so resin drains out and the hollow inside doesn't 
 - **Arrange** nests every model onto the plate. Models that don't fit are parked to the right of the plate.
 - **Squeeze more** keeps trying different layouts for about 15 seconds and keeps the one that fits the most arches.
 
-#### Calibrate (resin exposure test)
-Prints a set of small test cells in one job, each with a different exposure time, so you can find the right setting for a new resin.
+#### Calibrate
+Click **Calibration test…** and pick one of two tests.
+
+**Resin exposure test.** Prints a set of small test cells in one job, each with a different exposure time, so you can find the right setting for a new resin.
 - Test *normal* or *bottom* exposure, with a start time, a step and the number of cells.
 - Each cell has its time printed on it, plus pillars, holes, walls and a gap comb, so you can judge detail at a glance.
 - After printing, pick the best cell and **Save to resin profile**.
 
 <p align="center"><img src="docs/img/exposure.png" width="85%" alt="Resin exposure test window"></p>
+
+**Accuracy test.** Opens a new build tab with five 10 × 10 × 10 mm cubes: one in each corner of the plate and one in the centre. Slice, print, and measure each cube in X, Y and height with calipers. If the corner cubes measure differently from the centre one, the printer isn't printing true all the way across the plate.
 
 #### LCD dead (dead zones)
 Got a damaged spot on your LCD? Click **Mark dead zones** and pick a tool:

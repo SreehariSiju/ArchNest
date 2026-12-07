@@ -5,7 +5,7 @@ import { layFlat, flip, recenter, repairMesh, baseFlatness } from './geom.js';
 import { request, fire } from './client.js';
 import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice } from './print.js';
 import * as store from './store.js';
-import { askText, askConfirm, showAlert, openFeedback } from './ask.js';
+import { askText, askConfirm, showAlert, openFeedback, askChoice, checkForUpdates } from './ask.js';
 import { readZip } from './zip.js';
 import { buildExpoPreview, disposeGroup } from './expoPreview.js';
 import { SUPPORT_DEFAULTS, autoSupportPoints, supportGeometry, liftFor, tipBase } from './supports.js';
@@ -162,10 +162,14 @@ function buildDead() {
   });
 }
 
-function resetCamera() {
+// home view: the whole plate from the front, looking down at a slant
+function homeView() {
   const t = Math.tan((camera.fov * Math.PI) / 360);
   const dist = Math.max((S.w + 40) / (2 * t * camera.aspect), (S.d + 40) / (2 * t)) * 1.15;
-  camera.position.set(0, -dist * 0.6, dist * 0.8);
+  return new THREE.Vector3(0, -dist * 0.6, dist * 0.8);
+}
+function resetCamera() {
+  camera.position.copy(homeView());
   controls.target.set(0, 0, 0);
   controls.update();
 }
@@ -1594,10 +1598,16 @@ function cubeClick(e) {
   camAnim = { from, to, t0: performance.now() };
   return true;
 }
+// ⌂ button: glide back to the home view
+$('btnHome').onclick = () => {
+  const from = camera.position.clone().sub(controls.target);
+  controls.target.set(0, 0, 0);
+  camAnim = { from: from.add(controls.target), to: homeView(), t0: performance.now(), free: true };
+};
 function stepCamAnim() {
   if (!camAnim) return;
   const k = Math.min(1, (performance.now() - camAnim.t0) / 280), e = k * (2 - k);
-  const dist = camAnim.to.distanceTo(controls.target);
+  const dist = camAnim.free ? camAnim.from.distanceTo(controls.target) * (1 - e) + camAnim.to.distanceTo(controls.target) * e : camAnim.to.distanceTo(controls.target);
   const p = camAnim.from.clone().lerp(camAnim.to, e).sub(controls.target).setLength(dist).add(controls.target);
   camera.position.copy(p);
   if (k >= 1) camAnim = null;
@@ -1622,6 +1632,11 @@ function setTheme(t) {
 }
 $('btnTheme').onclick = () => setTheme(theme === 'light' ? 'dark' : 'light');
 $('btnFeedback').onclick = () => openFeedback(__APP_VERSION__); // eslint-disable-line no-undef (set by vite)
+// version + updates: checked once at start (quietly), or by hand
+$('appVer').textContent = `ArchNest ${__APP_VERSION__}`; // eslint-disable-line no-undef
+const markUpdate = (rel) => { if (rel && rel.version && rel.version !== __APP_VERSION__ && rel.version.localeCompare(__APP_VERSION__, undefined, { numeric: true }) > 0) { $('btnUpdate').textContent = `Update to ${rel.version}`; $('btnUpdate').classList.add('new'); } }; // eslint-disable-line no-undef
+$('btnUpdate').onclick = () => checkForUpdates(__APP_VERSION__).then(markUpdate); // eslint-disable-line no-undef
+setTimeout(() => checkForUpdates(__APP_VERSION__, true).then(markUpdate), 4000); // eslint-disable-line no-undef
 setTheme(theme);
 resize();
 resetCamera();
@@ -1707,6 +1722,34 @@ function newExpoBuild(params) {
   builds.push(b);
   applyBuild(builds.length - 1);
   saveBuild(b); saveOrder();
+}
+// Calibrate → choose the test
+$('btnCalib').onclick = async () => {
+  const k = await askChoice('Calibration test', 'Pick a test. It opens in a new build tab, so your current plate stays as it is.', [
+    { key: 'resin', title: 'Resin exposure test', text: 'Small cells with different exposure times, to find the right exposure for a resin.' },
+    { key: 'accuracy', title: 'Accuracy test', text: 'Five 10 mm cubes, in the four corners and the centre. Measure them to check size and plate-wide precision.' },
+  ]);
+  if (k === 'resin') $('btnExpo').click();
+  else if (k === 'accuracy') accuracyTest();
+};
+// Accuracy test: five 10 x 10 x 10 mm cubes, four near the corners and one in the centre
+function cubePos(s) {
+  const v = [[0, 0, 0], [s, 0, 0], [s, s, 0], [0, s, 0], [0, 0, s], [s, 0, s], [s, s, s], [0, s, s]];
+  const f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+  const out = [];
+  for (const t of f) for (const i of t) out.push(v[i][0] - s / 2, v[i][1] - s / 2, v[i][2]);
+  return new Float32Array(out);
+}
+async function accuracyTest() {
+  newBuild();
+  const b = builds[active];
+  b.name = 'Accuracy test'; renderTabs(); saveBuildSoon();
+  const s = 10, ex = S.w / 2 - 15 - s / 2, ey = S.d / 2 - 15 - s / 2;
+  const spots = [['back left', -ex, ey], ['back right', ex, ey], ['centre', 0, 0], ['front left', -ex, -ey], ['front right', ex, -ey]];
+  await Promise.all(spots.map(([n, x, y]) => addModel(`Accuracy cube 10 mm – ${n}`, cubePos(s), { x, y })));
+  scheduleValidate(); saveBuildSoon(); updateToolBadges();
+  note = 'Accuracy test: 5 cubes, 10 x 10 x 10 mm. Slice and print, then measure each cube with calipers (X, Y and height). The corners show if the plate prints true all the way across.';
+  updateStatus();
 }
 function newBuild() {
   stashActive(); saveBuild(builds[active]);

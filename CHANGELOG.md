@@ -2,6 +2,12 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.12
+- **Accuracy test** in *Calibrate*: five 10 mm cubes (four corners and the centre) on a new build tab, to measure with calipers how true to size the printer prints across the plate. *Calibration test…* now offers the resin exposure test or the accuracy test.
+- **Home view** button (⌂) next to the view cube: the whole plate seen at a slant from the front.
+- **Check for updates** at the bottom of the left panel. ArchNest also checks once at start and shows new versions with their notes. Only the version number is asked from GitHub; nothing is sent.
+- A fresh install starts with one generic resin profile instead of the developer's resin profiles. Profiles you already have are kept.
+
 ## 1.0.10
 - **Feedback** button (top left): opens a short GitHub form to share your experience, report a problem or suggest a feature. Only the app version is filled in; nothing about your models is sent.
 - README: "Everything automatic" overview and a Feedback section.

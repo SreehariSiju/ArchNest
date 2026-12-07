@@ -74,3 +74,69 @@ export function openFeedback(version) {
   document.body.appendChild(m);
   setTimeout(() => m.querySelector('.fbOpt').focus(), 0);
 }
+
+// Pick one of several options (big buttons with a title and a line of text). Resolves the chosen
+// key, or null (Esc, ✕, click outside). options: [{ key, title, text }]
+export function askChoice(title, message, options) {
+  return new Promise((resolve) => {
+    const m = document.createElement('div');
+    m.className = 'modal show';
+    m.innerHTML = `<div class="dialog askDlg fbDlg"><header><h3></h3><button class="close" data-a="no" title="Close">✕</button></header>
+      <div class="form askMsg"><p class="msg"></p></div></div>`;
+    m.querySelector('h3').textContent = title;
+    const msg = m.querySelector('.msg');
+    if (message) msg.textContent = message; else msg.remove();
+    const box = m.querySelector('.askMsg');
+    for (const o of options) {
+      const b = document.createElement('button');
+      b.className = 'fbOpt'; b.dataset.k = o.key;
+      b.innerHTML = '<b></b><span></span>';
+      b.querySelector('b').textContent = o.title; b.querySelector('span').textContent = o.text || '';
+      box.appendChild(b);
+    }
+    const done = (v) => { m.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } };
+    m.onclick = (e) => {
+      const b = e.target.closest('.fbOpt');
+      if (b) done(b.dataset.k);
+      else if (e.target.dataset?.a === 'no' || e.target === m) done(null);
+    };
+    document.addEventListener('keydown', key, true);
+    document.body.appendChild(m);
+    setTimeout(() => m.querySelector('.fbOpt').focus(), 0);
+  });
+}
+
+// ---- updates ----
+// Asks GitHub for the newest release. Sends nothing but the request itself.
+const newer = (a, b) => { // is version a newer than b?
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+};
+export async function latestRelease() {
+  const r = await fetch('https://api.github.com/repos/SreehariSiju/ArchNest/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+  if (!r.ok) throw new Error(`GitHub answered ${r.status}`);
+  const j = await r.json();
+  return { version: String(j.tag_name || '').replace(/^v/, ''), url: j.html_url, notes: j.body || '' };
+}
+// quiet = automatic check at start: only speaks up when there is a new version it hasn't shown yet
+export async function checkForUpdates(current, quiet = false) {
+  let rel;
+  try { rel = await latestRelease(); } catch (e) {
+    if (!quiet) showAlert(`Could not check for updates (${e.message}). Check your internet connection, or look at the Releases page on GitHub.`, { title: 'Check for updates' });
+    return null;
+  }
+  const has = rel.version && newer(rel.version, current);
+  if (!has) { if (!quiet) showAlert(`You have the latest version (${current}).`, { title: 'ArchNest is up to date' }); return rel; }
+  if (quiet && localStorage.getItem('ta.updateShown') === rel.version) return rel;
+  localStorage.setItem('ta.updateShown', rel.version);
+  // first lines of the release notes, without markdown symbols, starting at the "what's new" part when there is one
+  let notes = rel.notes;
+  const at = notes.search(/^#+ .*new/im); if (at >= 0) notes = notes.slice(at);
+  const lines = notes.split(/\r?\n/).map((l) => l.replace(/[#*`>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim()).filter(Boolean).slice(0, 8);
+  const go = await askConfirm(`ArchNest ${rel.version} is out (you have ${current}).\n\n${lines.join('\n')}\n\nDownload the installer from the release page, run it, and your settings, resins and dead zones are kept.`,
+    { title: 'Update available', ok: 'Open download page', cancel: 'Later' });
+  if (go) window.open(rel.url, '_blank');
+  return rel;
+}
