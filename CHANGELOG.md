@@ -2,6 +2,9 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.20
+- **Resin settings named and grouped like ChiTuBox:** *Print* (layer height, exposure, transition layers, rest times) and *Lift and Retract* (distances and speeds shown as "first + second", with the first retract part worked out for you), so settings read the same as in ChiTuBox. The transition time step is shown too.
+
 ## 1.0.19
 - **Sound when a print finishes:** a chime and a Windows notification when a printer you sent to reports *Finished*. Turn it on or off with the 🔔 button in the *Printers* card.
 - **No accidental double send:** sending the same file to the same printer again within 30 minutes asks first.

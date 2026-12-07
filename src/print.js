@@ -23,46 +23,49 @@ const DEFAULT_RESIN = {
   density: 1.1, pricePerKg: 0,
 };
 
-// [key, label, unit, step, min, max]
+// Named and grouped like ChiTuBox's resin settings, so they read the same.
+// Rows: [key, label, unit, step, min, max]; a pair: { pair: [key1, key2], label, unit, step, min, max }
+// (shown "first + second", as ChiTuBox does); { calc: (v) => text, label, unit } is a read-only value; '-' is a gap.
+// Retract distance: ChiTuBox shows the first part greyed out (it is the lift height minus the second part).
 const FORM = [
-  ['Basic', [
-    ['layerHeight', 'Layer height', 'mm', 0.01, 0.01, 0.3],
-    ['bottomCount', 'Bottom layer count', 'layers', 1, 0, 100],
-    ['transitionCount', 'Transition layer count', 'layers', 1, 0, 100],
-    ['exposure', 'Exposure time', 's', 0.1, 0.1, 200],
-    ['bottomExposure', 'Bottom exposure time', 's', 0.5, 0.1, 400],
-    ['pwm', 'Light intensity (PWM)', '0–255', 1, 1, 255],
-    ['bottomPwm', 'Bottom light intensity (PWM)', '0–255', 1, 1, 255],
+  ['Print', [
+    ['layerHeight', 'Layer Height', 'mm', 0.01, 0.01, 0.3],
+    ['bottomCount', 'Bottom Layer Count', '', 1, 0, 100],
+    ['exposure', 'Exposure Time', 's', 0.1, 0.1, 200],
+    ['bottomExposure', 'Bottom Exposure Time', 's', 0.5, 0.1, 400],
+    '-',
+    ['transitionCount', 'Transition Layer Count', '', 1, 0, 100],
+    { calc: (v) => (v.transitionCount > 0 ? ((v.bottomExposure - v.exposure) / (v.transitionCount + 1)).toFixed(3) : '–'), label: 'Transition Layer Interval Time Difference', unit: 's' },
+    '-',
+    ['waitAfterCure', 'Rest Time Before Lift', 's', 0.1, 0, 60],
+    ['waitAfterLift', 'Rest Time After Lift', 's', 0.1, 0, 60],
+    ['waitBefore', 'Rest Time After Retract', 's', 0.1, 0, 60],
+    ['bottomWaitAfterCure', 'Bottom Rest Time Before Lift', 's', 0.1, 0, 60],
+    ['bottomWaitAfterLift', 'Bottom Rest Time After Lift', 's', 0.1, 0, 60],
+    ['bottomWaitBefore', 'Bottom Rest Time After Retract', 's', 0.1, 0, 60],
   ]],
-  ['Bottom layers – lift & retract', [
-    ['bLiftH1', 'Lift distance 1 (slow peel)', 'mm', 0.1, 0, 50],
-    ['bLiftS1', 'Lift speed 1', 'mm/min', 1, 1, 1000],
-    ['bLiftH2', 'Lift distance 2', 'mm', 0.1, 0, 50],
-    ['bLiftS2', 'Lift speed 2', 'mm/min', 1, 1, 1000],
-    ['bRetS1', 'Retract speed 1 (fast)', 'mm/min', 1, 1, 1000],
-    ['bRetH2', 'Retract distance 2 (slow, near vat)', 'mm', 0.1, 0, 50],
-    ['bRetS2', 'Retract speed 2', 'mm/min', 1, 1, 1000],
-    ['bottomWaitBefore', 'Wait before exposure (rest after retract)', 's', 0.5, 0, 60],
-    ['bottomWaitAfterCure', 'Wait after exposure (before lift)', 's', 0.5, 0, 60],
-    ['bottomWaitAfterLift', 'Wait after lift', 's', 0.5, 0, 60],
+  ['Lift and Retract', [
+    { pair: ['bLiftH1', 'bLiftH2'], label: 'Bottom Lift Distance', unit: 'mm', step: 0.1, min: 0, max: 50 },
+    { pair: ['nLiftH1', 'nLiftH2'], label: 'Lifting Distance', unit: 'mm', step: 0.1, min: 0, max: 50 },
+    { pair: [(v) => +(v.bLiftH1 + v.bLiftH2 - v.bRetH2).toFixed(3), 'bRetH2'], label: 'Bottom Retract Distance', unit: 'mm', step: 0.1, min: 0, max: 50 },
+    { pair: [(v) => +(v.nLiftH1 + v.nLiftH2 - v.nRetH2).toFixed(3), 'nRetH2'], label: 'Retract Distance', unit: 'mm', step: 0.1, min: 0, max: 50 },
+    '-',
+    { pair: ['bLiftS1', 'bLiftS2'], label: 'Bottom Lift Speed', unit: 'mm/min', step: 1, min: 1, max: 1000 },
+    { pair: ['nLiftS1', 'nLiftS2'], label: 'Lifting Speed', unit: 'mm/min', step: 1, min: 1, max: 1000 },
+    { pair: ['bRetS1', 'bRetS2'], label: 'Bottom Retract Speed', unit: 'mm/min', step: 1, min: 1, max: 1000 },
+    { pair: ['nRetS1', 'nRetS2'], label: 'Retract Speed', unit: 'mm/min', step: 1, min: 1, max: 1000 },
   ]],
-  ['Normal layers – lift & retract', [
-    ['nLiftH1', 'Lift distance 1 (slow peel)', 'mm', 0.1, 0, 50],
-    ['nLiftS1', 'Lift speed 1', 'mm/min', 1, 1, 1000],
-    ['nLiftH2', 'Lift distance 2', 'mm', 0.1, 0, 50],
-    ['nLiftS2', 'Lift speed 2', 'mm/min', 1, 1, 1000],
-    ['nRetS1', 'Retract speed 1 (fast)', 'mm/min', 1, 1, 1000],
-    ['nRetH2', 'Retract distance 2 (slow, near vat)', 'mm', 0.1, 0, 50],
-    ['nRetS2', 'Retract speed 2', 'mm/min', 1, 1, 1000],
-    ['waitBefore', 'Wait before exposure (rest after retract)', 's', 0.5, 0, 60],
-    ['waitAfterCure', 'Wait after exposure (before lift)', 's', 0.5, 0, 60],
-    ['waitAfterLift', 'Wait after lift', 's', 0.5, 0, 60],
+  ['Light', [
+    ['pwm', 'Light PWM', '0–255', 1, 1, 255],
+    ['bottomPwm', 'Bottom Light PWM', '0–255', 1, 1, 255],
   ]],
   ['Resin', [
     ['density', 'Density', 'g/ml', 0.01, 0.5, 3],
     ['pricePerKg', 'Price per kg (optional)', '', 1, 0, 100000],
   ]],
 ];
+// every editable key in the form
+const formKeys = () => FORM.flatMap(([, rows]) => rows.flatMap((f) => (Array.isArray(f) ? [f[0]] : f.pair ? f.pair.filter((k) => typeof k === 'string') : [])));
 
 // A fresh install starts with one generic profile; labs add their own resins (or import them).
 const START_PROFILES = [{ ...DEFAULT_RESIN }];
@@ -91,22 +94,32 @@ function openResinPage(source = '') {
   $('resinSource').textContent = source;
   const body = $('resinForm');
   const r = currentResin();
+  const num = (k, step, min, max) => `<input type="number" id="rf_${k}" step="${step}" min="${min}" max="${max}" value="${r[k]}">`;
+  const row = (f, i) => {
+    if (f === '-') return '<i class="gap"></i>';
+    if (Array.isArray(f)) { const [k, label, unit, step, min, max] = f; return `<label><span>${label}</span><span class="inp">${num(k, step, min, max)}<em>${unit}</em></span></label>`; }
+    if (f.calc) return `<label><span>${f.label}</span><span class="inp"><input type="text" id="rf_calc${i}" disabled><em>${f.unit}</em></span></label>`;
+    const part = (k, j) => (typeof k === 'string' ? num(k, f.step, f.min, f.max) : `<input type="text" id="rf_ro${i}_${j}" disabled>`);
+    return `<label><span>${f.label}</span><span class="inp pair">${part(f.pair[0], 0)}<b>+</b>${part(f.pair[1], 1)}<em>${f.unit}</em></span></label>`;
+  };
   body.innerHTML = `<label class="full">Profile name <input id="rf_name" type="text" value="${r.name.replace(/"/g, '&quot;')}"></label>` +
-    FORM.map(([title, fields]) => `<fieldset><legend>${title}</legend>${fields.map(([k, label, unit, step, min, max]) =>
-      `<label><span>${label}</span><span class="inp"><input type="number" id="rf_${k}" step="${step}" min="${min}" max="${max}" value="${r[k]}"><em>${unit}</em></span></label>`).join('')}</fieldset>`).join('') +
+    FORM.map(([title, rows], gi) => `<fieldset class="g${gi}"><legend>${title}</legend>${rows.map((f, i) => row(f, `${gi}_${i}`)).join('')}</fieldset>`).join('') +
     `<div class="note" id="rf_note"></div>`;
   const note = () => {
     const v = readForm();
-    $('rf_note').textContent = `Bottom: lifts ${(v.bLiftH1 + v.bLiftH2).toFixed(1)} mm total, retracts ${(v.bLiftH1 + v.bLiftH2 - v.bRetH2).toFixed(1)} mm fast + ${v.bRetH2} mm slow.  ` +
-      `Normal: lifts ${(v.nLiftH1 + v.nLiftH2).toFixed(1)} mm total, retracts ${(v.nLiftH1 + v.nLiftH2 - v.nRetH2).toFixed(1)} mm fast + ${v.nRetH2} mm slow.  ` +
-      `Time per normal layer ≈ ${layerSeconds(v, false).toFixed(1)} s.`;
+    // read-only values: transition step, first part of the retract distances
+    FORM.forEach(([, rows], gi) => rows.forEach((f, i) => {
+      if (f.calc) $(`rf_calc${gi}_${i}`).value = f.calc(v);
+      if (f.pair) f.pair.forEach((k, j) => { if (typeof k === 'function') $(`rf_ro${gi}_${i}_${j}`).value = k(v); });
+    }));
+    $('rf_note').textContent = `Time per normal layer ≈ ${layerSeconds(v, false).toFixed(1)} s, per bottom layer ≈ ${layerSeconds(v, true).toFixed(1)} s.`;
   };
   body.oninput = note; note();
   $('resinModal').classList.add('show');
 }
 function readForm() {
   const v = { ...currentResin(), name: $('rf_name').value.trim() || 'Unnamed resin' };
-  for (const [, fields] of FORM) for (const [k] of fields) { const x = parseFloat($('rf_' + k).value); if (!isNaN(x)) v[k] = x; }
+  for (const k of formKeys()) { const x = parseFloat($('rf_' + k).value); if (!isNaN(x)) v[k] = x; }
   v.bRetH2 = Math.min(v.bRetH2, v.bLiftH1 + v.bLiftH2); v.nRetH2 = Math.min(v.nRetH2, v.nLiftH1 + v.nLiftH2);
   return v;
 }
@@ -586,7 +599,7 @@ export function initPrint(c) {
   $('btnFinishSound').onclick = () => { finishSound = !finishSound; localStorage.setItem('ta.finishSound', finishSound ? '1' : '0'); syncSoundBtn(); if (finishSound) playChime(); };
   renderResinSelect();
   $('resinSel').onchange = () => { resinIdx = +$('resinSel').value; saveResins(); invalidate(); ctx.changed && ctx.changed(); };
-  $('btnResin').onclick = openResinPage;
+  $('btnResin').onclick = () => openResinPage();
   // manual refresh of the right panel: re-reads the saved resin profiles too
   $('btnSumRefresh').onclick = () => {
     try { const saved = JSON.parse(localStorage.getItem('ta.resins')); if (Array.isArray(saved) && saved.length) { resins = saved; resinIdx = Math.min(resinIdx, resins.length - 1); renderResinSelect(); } } catch {}
