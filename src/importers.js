@@ -98,7 +98,7 @@ export function parseChituCfg(text, fileName) {
 export function parseCtb(buf, fileName) {
   const dv = new DataView(buf);
   const magic = dv.getUint32(0, true);
-  if (![0x12fd0086, 0x12fd0019].includes(magic)) return null; // encrypted CTB etc. -> UVtools
+  if (![0x12fd0086, 0x12fd0019].includes(magic)) return null; // encrypted CTB: ctbenc.js
   const ver = dv.getUint32(4, true);
   const f = (o) => dv.getFloat32(o, true), u = (o) => dv.getUint32(o, true);
   const H = {
@@ -155,8 +155,8 @@ export function parseCtb(buf, fileName) {
   return { profile: p, machine, source: `Chitubox file v${ver}` };
 }
 
-// ---------- UVtools "print-properties" output (any format UVtools reads) ----------
-export function fromUVtoolsProps(P, fileName) {
+// ---------- print properties from the local helper (other sliced formats) ----------
+export function fromProps(P, fileName) {
   const g = (k, d = 0) => num(P[k], d);
   const p = {
     name: (P.MaterialName && P.MaterialName.trim()) || fileName.replace(/\.[^.]+$/, ''),
@@ -174,5 +174,5 @@ export function fromUVtoolsProps(P, fileName) {
   }
   if (P.MaterialGrams && P.MaterialMilliliters && num(P.MaterialMilliliters) > 0) p.density = r2(num(P.MaterialGrams) / num(P.MaterialMilliliters));
   const machine = { name: P.MachineName, resX: g('ResolutionX'), resY: g('ResolutionY'), w: g('DisplayWidth'), d: g('DisplayHeight'), h: g('MachineZ') };
-  return { profile: p, machine, source: `${(fileName.split('.').pop() || '').toUpperCase()} file (read with UVtools)` };
+  return { profile: p, machine, source: `${(fileName.split('.').pop() || '').toUpperCase()} file` };
 }

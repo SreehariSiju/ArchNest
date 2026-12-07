@@ -288,6 +288,13 @@
           <span class="btns" style="margin:0"><select id="sendPrinter" style="flex:1"></select></span>
           <span class="btns" style="margin:0"><button id="btnDiscover">Find printers</button><button id="btnAddIp">Add by IP</button><button id="btnForget" class="danger">Remove</button></span>
         </label>
+        <label class="full">File type
+          <select id="sendType" title="Auto: encrypted CTB for network printers that use it (Phrozen, newer ChiTu boards), plain CTB for older ChiTu WiFi printers">
+            <option value="auto">Auto (recommended)</option>
+            <option value="ctbenc">Encrypted CTB</option>
+            <option value="ctb">Plain CTB (older printers)</option>
+          </select>
+        </label>
         <label class="full">File name on printer <input id="sendName" type="text" /></label>
         <label class="check"><input id="sendStart" type="checkbox" /> Start printing right after upload</label>
         <div class="bar"><div id="sendBar"></div></div>

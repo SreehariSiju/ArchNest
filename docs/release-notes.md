@@ -8,7 +8,17 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.14
+## What's new in 1.0.16
+
+- **File names from your models:** a plate of `Angel_Lower_0` … `Angel_Lower_5` is saved as `Angel L(0-5).ctb`. Several patients: `Angel L(0-2) U1, Ben U5.ctb`. Models without a patient/upper/lower/number name get a date-based name.
+
+## New in 1.0.15
+
+- **Encrypted CTB built in:** ArchNest writes the encrypted `.ctb` that Phrozen and other newer printers need, on every computer, with nothing extra to install. Files no longer show greyed out on the printer.
+- **File type** in the Send window (Auto, Encrypted CTB, Plain CTB), remembered per printer.
+- Resin settings import from encrypted `.ctb` files works everywhere.
+
+## New in 1.0.14
 
 - Safer sending: the encrypted CTB is checked before it goes to the printer. A damaged file is no longer sent (it would show greyed out on the printer); you get a clear message instead.
 

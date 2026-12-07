@@ -1,8 +1,8 @@
-// CTB v5 writer (Chitubox format), layout per the open-source UVtools implementation.
+// CTB v5 writer (Chitubox format), from the publicly documented file layout.
 // All multi-byte values little endian. Speeds in mm/min, times in seconds.
 
 const MAGIC_CTB = 0x12fd0086;
-const DISCLAIMER = 'Layout and record format for the ctb and cbddlp file types are the copyrighted programs or codes of CBD Technology (China) Inc..The Customer or User shall not in any manner reproduce, distribute, modify, decompile, disassemble, decrypt, extract, reverse engineer, lease, assign, or sublicense the said programs or codes.';
+export const DISCLAIMER = 'Layout and record format for the ctb and cbddlp file types are the copyrighted programs or codes of CBD Technology (China) Inc..The Customer or User shall not in any manner reproduce, distribute, modify, decompile, disassemble, decrypt, extract, reverse engineer, lease, assign, or sublicense the said programs or codes.';
 const RESERVED_V4 = 380;
 
 // ---------- layer RLE ----------
@@ -123,7 +123,7 @@ export function encodePreview(rgba, w, h) {
 }
 
 // ---------- writer ----------
-class W {
+export class W {
   constructor() { this.chunks = []; this.pos = 0; this.cur = new DataView(new ArrayBuffer(1 << 16)); this.cn = 0; }
   _room(k) { if (this.cn + k > this.cur.byteLength) this._push(); }
   _push() { if (this.cn) { this.chunks.push(new Uint8Array(this.cur.buffer, 0, this.cn)); this.cur = new DataView(new ArrayBuffer(1 << 16)); this.cn = 0; } }
@@ -135,7 +135,7 @@ class W {
   zeros(n) { this.bytes(new Uint8Array(n)); }
   blob() { this._push(); return new Blob(this.chunks, { type: 'application/octet-stream' }); }
 }
-const ascii = (s) => new TextEncoder().encode(s);
+export const ascii = (s) => new TextEncoder().encode(s);
 
 /*
   p = {
@@ -262,7 +262,7 @@ export function buildCTB(p) {
   u(p.bottomCount); u(p.resX); u(p.resY);
   u(prevAddr[0]); u(H.layerDefAddr); u(nL); u(prevAddr[1]);
   // ProjectorType: 0 = show the layer images as they are, 1 = printer mirrors them left-right
-  // (UVtools: DisplayMirror Horizontally). Our images are already a true top-down view, so it
+  // (display mirror: horizontal). Our images are already a true top-down view, so it
   // must be 0, the same as ChituBox writes for the Mighty Revo (mirror type "none"). With 1 the
   // prints came out mirrored.
   u(Math.round(p.printTime)); u(0);

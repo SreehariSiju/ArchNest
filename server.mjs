@@ -189,22 +189,20 @@ async function legacyCommand(ip, cmd, ms = 5000) {
   try { return await s.send(cmd, ms); } finally { s.close(); }
 }
 
-// ---------- file conversion with UVtools (for printers that want .goo, .prz, .pwmx …) ----------
+// ---------- file conversion through an installed converter (for printers that want .goo, .prz, .pwmx …) ----------
 // fmt 'ctbenc' = encrypted CTB (what ChituBox sends; required by e.g. Phrozen Revo firmware)
 const FORMATS = { ctbenc: { target: 'CTBEncryptedFile', ext: 'ctb', args: ['-v', '5'] } };
-async function convertWithUVtools(buf, fmt) {
+async function convertFile(buf, fmt) {
   const F = FORMATS[fmt] || { target: fmt, ext: fmt, args: [] };
-  const exe = findUVtools();
-  if (!exe) throw new Error(fmt === 'ctbenc'
-    ? 'This printer needs encrypted CTB files. Install UVtools (free, https://github.com/sn4k3/UVtools) so ArchNest can write them.'
-    : `This printer needs .${F.ext} files. Install UVtools (https://github.com/sn4k3/UVtools) so the app can convert, or slice for it in its own software.`);
+  const exe = findConverter();
+  if (!exe) throw new Error(`ArchNest can't write .${F.ext} files for this printer yet.`);
   const base = path.join(os.tmpdir(), `ta_conv_${Date.now()}`);
   const src = base + '.src.ctb', dst = base + '.' + F.ext;
   fs.writeFileSync(src, buf);
   try {
-    // Only use the output when UVtools finished without an error: a half-written file shows greyed out on the printer.
+    // Only use the output when the converter finished without an error: a half-written file shows greyed out on the printer.
     await new Promise((ok, fail) => execFile(exe, ['convert', src, F.target, dst, ...F.args], { maxBuffer: 64 << 20, timeout: 600000 },
-      (err, stdout, stderr) => (!err && fs.existsSync(dst) ? ok() : fail(new Error('UVtools could not convert: ' + (stderr || err?.message || stdout || 'no output file').trim().split(String.fromCharCode(10))[0].trim().slice(0, 300))))));
+      (err, stdout, stderr) => (!err && fs.existsSync(dst) ? ok() : fail(new Error('Could not prepare the file: ' + (stderr || err?.message || stdout || 'no output file').trim().split(String.fromCharCode(10))[0].trim().slice(0, 300))))));
     // Read the converted file back: it must open and have the same resolution and layer count as the original.
     const props = async (file) => {
       const out = await new Promise((ok, fail) => execFile(exe, ['print-properties', file, '--partial-mode'], { maxBuffer: 64 << 20, timeout: 180000 },
@@ -215,12 +213,12 @@ async function convertWithUVtools(buf, fmt) {
     };
     const [a, b] = await Promise.all([props(src), props(dst)]);
     for (const k of ['ResolutionX', 'ResolutionY', 'LayerCount'])
-      if (!b[k] || a[k] !== b[k]) throw new Error(`UVtools wrote a damaged file (${k}: ${b[k] || 'missing'}, expected ${a[k]}). Nothing was sent; try again.`);
+      if (!b[k] || a[k] !== b[k]) throw new Error(`The prepared file is damaged (${k}: ${b[k] || 'missing'}, expected ${a[k]}). Nothing was sent; try again.`);
     return fs.readFileSync(dst);
   } finally { fs.rmSync(src, { force: true }); fs.rmSync(dst, { force: true }); }
 }
 
-function findUVtools() {
+function findConverter() {
   const home = process.env.HOME || process.env.USERPROFILE || '';
   const c = [process.env.UVTOOLS,
     // Windows
@@ -262,20 +260,20 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, list);
     }
     if (url.pathname === '/api/convert' && req.method === 'POST') {
-      const out = await convertWithUVtools(await readBody(req), (q.fmt || 'ctbenc').replace(/[^a-z0-9]/gi, '').toLowerCase());
+      const out = await convertFile(await readBody(req), (q.fmt || 'ctbenc').replace(/[^a-z0-9]/gi, '').toLowerCase());
       res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
       res.end(out);
       return;
     }
-    if (url.pathname === '/api/caps') return json(res, 200, { uvtools: !!findUVtools() });
+    if (url.pathname === '/api/caps') return json(res, 200, { convert: !!findConverter() });
     if (url.pathname === '/api/status') {
       const info = await getInfo(q.ip, q.id, q.mb);
       const r = await sdcpRequest(q.ip, info, 0, {}, 5000);
       return json(res, 200, { info, status: r.status });
     }
     if (url.pathname === '/api/inspect' && req.method === 'POST') {
-      const exe = findUVtools();
-      if (!exe) return json(res, 400, { error: 'UVtools is not installed. Install it from https://github.com/sn4k3/UVtools to import this file type.' });
+      const exe = findConverter();
+      if (!exe) return json(res, 400, { error: `ArchNest can't read this file type yet.` });
       const ext = (path.extname(q.name || '') || '.bin').replace(/[^.\w]/g, '');
       const tmp = path.join(os.tmpdir(), `ta_inspect_${Date.now()}${ext}`);
       fs.writeFileSync(tmp, await readBody(req));
@@ -287,7 +285,7 @@ const server = http.createServer(async (req, res) => {
           const m = /^([A-Za-z0-9]+): (.*)$/.exec(line);
           if (m && !(m[1] in props)) props[m[1]] = m[2];
         }
-        if (!props.ResolutionX) return json(res, 400, { error: 'UVtools could not read this file.' });
+        if (!props.ResolutionX) return json(res, 400, { error: 'Could not read this file.' });
         return json(res, 200, props);
       } finally { fs.rmSync(tmp, { force: true }); }
     }
@@ -305,8 +303,8 @@ const server = http.createServer(async (req, res) => {
         let data = buf;
         const fmt = (q.fmt || 'ctb').toLowerCase().replace(/[^a-z0-9]/g, '');
         if (fmt !== 'ctb') {
-          say({ step: 'convert', msg: fmt === 'ctbenc' ? 'Encrypting CTB for the printer (UVtools)…' : `Converting to .${fmt} with UVtools…` });
-          data = await convertWithUVtools(buf, fmt);
+          say({ step: 'convert', msg: 'Preparing the file for the printer…' });
+          data = await convertFile(buf, fmt);
           name = name.replace(/\.[^.]+$/, '') + '.' + (FORMATS[fmt]?.ext || fmt);
         }
         if (q.proto === 'legacy') {

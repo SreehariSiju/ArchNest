@@ -2,8 +2,16 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.16
+- **File names from the model names.** Lab files named like `<patient>_<Upper|Lower>_<step>` (with or without *Final*, *Model* and so on) give plate names like `Angel L(0-5).ctb`, or `Angel L(0-2) U(1-3), Ben U5.ctb` for several patients. Step numbers are shortened to ranges, and very long names end in `+3 more`. Other models are counted (`+2 other`); with no such names at all the plate gets a date-based name as before. The name can still be changed in the Send window.
+
+## 1.0.15
+- **Encrypted CTB built in.** ArchNest now writes the encrypted `.ctb` itself, on any computer, for *Send to printer* and *Save .ctb*. Before, it needed an extra program; on a computer without it a plain `.ctb` was sent, which shows greyed out on Phrozen printers.
+- **File type** in the Send window: *Auto* (encrypted CTB for network printers that use it, plain CTB for older ChiTu WiFi printers), *Encrypted CTB* or *Plain CTB*. Remembered per printer.
+- Importing resin settings from an encrypted `.ctb` (for example from ChiTuBox) works on any computer.
+
 ## 1.0.14
-- Safer sending: the encrypted CTB that UVtools writes is checked before it goes to the printer (it must finish without errors and have the same resolution and layer count). A damaged file is no longer sent; you get a clear message instead of a greyed-out file on the printer. *Save .ctb* uses the same check.
+- Safer sending: the converted encrypted CTB is checked before it goes to the printer (it must finish without errors and have the same resolution and layer count). A damaged file is no longer sent; you get a clear message instead of a greyed-out file on the printer. *Save .ctb* uses the same check.
 
 ## 1.0.13
 - Home view button now sits centred under the view cube, with a house icon.

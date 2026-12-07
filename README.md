@@ -95,6 +95,13 @@ Please don't upload patient files or names. A screenshot or a photo of the print
 
 ## What's new
 
+**1.0.16**
+- **File names from your models:** a plate of `Angel_Lower_0` … `Angel_Lower_5` is saved as `Angel L(0-5).ctb`. Several patients: `Angel L(0-2) U1, Ben U5.ctb`. Models without a patient/upper/lower/number name get a date-based name.
+
+**1.0.15**
+- **Encrypted CTB built in:** ArchNest writes the encrypted `.ctb` that Phrozen and other newer printers need by itself, on every computer. No extra program needed. Files no longer show greyed out on the printer.
+- **File type** in the Send window: Auto, Encrypted CTB or Plain CTB, remembered per printer, for printers that only read plain CTB.
+
 **1.0.14**
 - Safer sending: the encrypted file is checked before it goes to the printer, so a damaged file is never sent.
 
@@ -159,7 +166,7 @@ Get the latest version from the **[Releases page](https://github.com/SreehariSij
 >
 > **Ubuntu 24.04 and newer:** if the AppImage closes straight away, start it with `./ArchNest-*.AppImage --no-sandbox`.
 
-**Optional:** install [UVtools](https://github.com/sn4k3/UVtools) (free) if your printer needs encrypted `.ctb` files or another format such as `.goo`, `.prz` or `.pwmx`. ArchNest finds it automatically.
+ArchNest writes encrypted `.ctb` files itself (what Phrozen and other newer printers need). Nothing else to install.
 
 ## Quick start
 
@@ -197,7 +204,7 @@ The left panel holds everything about *how* you print.
 
 - **Import…** reads your existing settings from:
   - ChiTuBox profiles: `.cfgx` (ChiTuBox 2) and `.cfg`
-  - Sliced files: `.ctb`, plus `.prz`, `.goo`, `.pwmx` and others when UVtools is installed
+  - Sliced files: `.ctb` (plain and encrypted)
   - ArchNest `.json` exports
 - **Export…** saves a profile as `.json` to share with another PC.
 
@@ -326,7 +333,7 @@ Supports and rafts that stand on the build plate show **green**, so you can tell
   - Name the file, and optionally **start printing right after upload**.
   - Shows upload speed and time left. A 25 MB plate uploads in about 25 seconds over WiFi.
   - Warns you if the selected printer's resolution doesn't match the slice.
-  - Converts to the printer's own format (encrypted `.ctb`, `.goo` and so on) through UVtools when needed.
+  - Sends encrypted `.ctb` to printers that need it, plain `.ctb` to older ChiTu WiFi printers. *File type* in the Send window lets you pick per printer.
 
 ### Build tabs
 
@@ -365,8 +372,8 @@ Click the ☀ / ☾ button at the top of the left panel. ArchNest remembers your
 | --- | --- |
 | **Printers** | Phrozen Sonic Mighty Revo 16K and 14K built in, and tested in daily lab use on both (slicing, sending and real prints). Any ChiTu-board LCD printer through *Custom printer* or by importing one of its files. |
 | **Model input** | `.stl` (binary and ASCII), `.zip` of STLs |
-| **Print output** | `.ctb` directly, and encrypted `.ctb`, `.goo`, `.prz` or `.pwmx` through UVtools |
-| **Settings import** | ChiTuBox `.cfgx` / `.cfg`, `.ctb`, other sliced files through UVtools, ArchNest `.json` |
+| **Print output** | Encrypted `.ctb` (default) and plain `.ctb` |
+| **Settings import** | ChiTuBox `.cfgx` / `.cfg`, `.ctb` (plain and encrypted), ArchNest `.json` |
 | **Model export** | Whole plate as one `.stl` |
 
 ## Tips for faster prints

@@ -1867,6 +1867,7 @@ initPrint({
       return { x: p.x, y: p.y, z: p.z, nx: h.nx * c - h.ny * s, ny: h.nx * s + h.ny * c, r: h.r, lift: h.lift || 0, half: !!h.half, len: holeLen(m, h), out: 1.5 };
     });
   }),
+  names: () => exportable().map((m) => m.name),
   hasBad: () => exportable().some((m) => m.bad),
   dead: () => dead,
   changed: () => { refreshExpo(); saveBuildSoon(); },

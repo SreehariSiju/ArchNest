@@ -172,14 +172,15 @@ export async function buildExposureTest(opts, onProgress) {
   }
   const volumeMl = (litMm2 * lh) / 1000, grams = volumeMl * r.density;
   const exposure = test === 'bottom' ? r.exposure : times[0], bottomExposure = test === 'bottom' ? times[0] : r.bottomExposure;
-  const blob = buildCTB({
+  const params = {
     resX: M.resX, resY: M.resY, bedX: M.w, bedY: M.d, bedZ: M.h || 235, layerHeight: lh, machineName: 'default', layers,
     bottomCount: B, transitionCount: 0, exposure, bottomExposure, lightPWM: r.pwm, bottomPWM: r.bottomPwm,
     bottom, normal, waitBefore: r.waitBefore, waitAfterCure: r.waitAfterCure, waitAfterLift: r.waitAfterLift,
     volumeMl, weightG: grams, cost: (grams / 1000) * (r.pricePerKg || 0), printTime, density: r.density,
     previewLarge: preview(400, 300, M.w, M.d, cells, times), previewSmall: preview(200, 125, M.w, M.d, cells, times),
-  });
-  return { blob, layers: layers.length, heightMm: total * lh, printTime, volumeMl, grams, cells, times };
+  };
+  const blob = buildCTB(params);
+  return { blob, params, layers: layers.length, heightMm: total * lh, printTime, volumeMl, grams, cells, times };
 }
 
 // 2D map of where the cells go, for the dialog

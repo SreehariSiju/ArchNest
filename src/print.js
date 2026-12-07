@@ -2,7 +2,9 @@
 import * as THREE from 'three';
 import { sliceModels } from './slicer.js';
 import { buildCTB } from './ctb.js';
-import { parseChituCfg, parseChituCfgx, parseCtb, fromUVtoolsProps } from './importers.js';
+import { buildEncryptedCTB, parseEncryptedCtb } from './ctbenc.js';
+import { plateName } from './naming.js';
+import { parseChituCfg, parseChituCfgx, parseCtb, fromProps } from './importers.js';
 import { buildExposureTest, drawPlan } from './exposure.js';
 import { askText, askConfirm, showAlert } from './ask.js';
 
@@ -231,18 +233,20 @@ async function slice() {
       };
     });
     const grams = res.volumeMl * r.density;
-    const blob = buildCTB({
+    const ctbParams = {
       resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d, bedZ: m.h || 235, layerHeight: r.layerHeight, machineName: 'default', layers,
       bottomCount: B, transitionCount: T, exposure: r.exposure, bottomExposure: r.bottomExposure, lightPWM: r.pwm, bottomPWM: r.bottomPwm,
       bottom, normal, waitBefore: r.waitBefore, waitAfterCure: r.waitAfterCure, waitAfterLift: r.waitAfterLift,
       volumeMl: res.volumeMl, weightG: grams, cost: (grams / 1000) * r.pricePerKg, printTime, density: r.density,
       previewLarge: thumbnail(400, 300), previewSmall: thumbnail(200, 125),
-    });
+    };
+    const blob = buildCTB(ctbParams);
     const d = new Date(), p2 = (x) => String(x).padStart(2, '0');
     const nModels = ctx.summary().count;
-    const name = `plate_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}_${nModels}pcs.ctb`;
+    // named after the models, e.g. "Angel L(0-5)" (see naming.js)
+    const name = (ctx.names ? plateName(ctx.names(), d) : `plate_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}_${nModels}pcs`) + '.ctb';
     const h = Math.floor(printTime / 3600), mi = Math.round((printTime % 3600) / 60);
-    last = { blob, name, resX: m.resX, resY: m.resY, resin: structuredClone(r),
+    last = { blob, ctb: ctbParams, name, resX: m.resX, resY: m.resY, resin: structuredClone(r),
       preview: { rles: res.layers.map((L) => L.rle), win: res.win, layerHeight: r.layerHeight, resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d },
       stats: { printTime, volumeMl: res.volumeMl, grams, layers: layers.length, heightMm: layers.length * r.layerHeight, models: nModels } };
     $('sliceInfo').innerHTML = `✅ Sliced in ${((performance.now() - t0) / 1000).toFixed(0)} s (${h} h ${mi} min print)${res.holes ? `, ${res.holes} drain hole(s)` : ''}${res.vents ? `, ${res.vents} vent hole(s)` : ''}. <span class="dim">${m.name} · ${r.name}</span>`;
@@ -260,21 +264,21 @@ async function slice() {
   }
 }
 
-// Save .ctb: encrypted CTB (what ChituBox writes and newer firmware such as Phrozen's requires)
-// when the helper + UVtools are available, otherwise plain CTB.
+// The encrypted CTB (what ChituBox writes, and what Phrozen and other newer printers need) is
+// made from the same slice on first use and kept.
+async function encryptedBlob() {
+  if (!last.enc) last.enc = await buildEncryptedCTB(last.ctb);
+  return last.enc;
+}
+// Save .ctb: encrypted CTB, which every printer that reads CTB v5 accepts
 async function saveCtb() {
   if (!last) return;
-  let blob = last.blob, note = '';
-  if ((await checkHelper()) && (await getCaps()).uvtools) {
-    $('btnSaveCtb').disabled = true; const old = $('btnSaveCtb').textContent; $('btnSaveCtb').textContent = 'Encrypting…';
-    try {
-      const r = await fetch('/api/convert?fmt=ctbenc', { method: 'POST', body: last.blob });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'conversion failed');
-      blob = await r.blob();
-    } catch (e) { note = e.message; }
-    $('btnSaveCtb').textContent = old; $('btnSaveCtb').disabled = false;
-  } else note = 'no UVtools';
-  if (note) showAlert(`Saved as plain CTB (${note}). Newer printers such as the Phrozen Revo only accept encrypted CTB: open ArchNest from the installed app and install UVtools (free) to get it.`);
+  let blob = last.blob;
+  if (last.ctb) {
+    $('btnSaveCtb').disabled = true; const old = $('btnSaveCtb').textContent; $('btnSaveCtb').textContent = 'Preparing…';
+    try { blob = await encryptedBlob(); } catch (e) { console.error(e); showAlert('Could not prepare the file: ' + e.message); return; }
+    finally { $('btnSaveCtb').textContent = old; $('btnSaveCtb').disabled = false; }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = last.name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
@@ -293,7 +297,9 @@ async function checkHelper() {
   return helperOk;
 }
 function sendFormat(p) {
-  // file type the printer wants: CTB when it accepts it (or does not say), else its first listed type.
+  // the file type chosen for this printer in the Send dialog, if not Auto
+  if (p.fileType === 'ctb' || p.fileType === 'ctbenc') return p.fileType;
+  // Auto: CTB when the printer accepts it (or does not say), else its first listed type.
   // SDCP (newer CBD) boards get encrypted CTB, as ChituBox sends; plain CTB shows greyed out on them.
   const f = (p.formats || []).map((x) => String(x).toLowerCase());
   if (!f.length || f.includes('ctb')) return p.proto === 'legacy' ? 'ctb' : 'ctbenc';
@@ -312,6 +318,12 @@ function renderNetList() {
   let firstMatch = netPrinters.findIndex((p) => p.online && last && p.resX === last.resX && p.resY === last.resY);
   if (firstMatch < 0) firstMatch = netPrinters.findIndex((p) => last && p.resX === last.resX && p.resY === last.resY);
   if (firstMatch >= 0) sel.value = String(firstMatch);
+  syncSendType();
+}
+function syncSendType() {
+  const p = netPrinters[+$('sendPrinter').value];
+  $('sendType').value = p?.fileType || 'auto';
+  $('sendType').disabled = !p;
 }
 async function openSend() {
   if (!last) return;
@@ -427,22 +439,18 @@ async function doSend() {
   if (!p || !last) return;
   if (p.resX && (p.resX !== last.resX || p.resY !== last.resY)) { showAlert(`This file was sliced for ${last.resX}×${last.resY} but ${p.name} is ${p.resX}×${p.resY}. Pick the matching printer in the Printer box and slice again.`); return; }
   let fmt = sendFormat(p);
-  if (fmt !== 'ctb' && !(await getCaps()).uvtools) {
-    if (fmt === 'ctbenc') {
-      if (!(await askConfirm(`${p.name} most likely needs encrypted CTB files (plain CTB shows greyed out on the printer). ArchNest makes them with UVtools, which is not installed.
-
-Send plain CTB anyway?`, { title: 'UVtools not installed', ok: 'Send plain CTB' }))) return;
-      fmt = 'ctb';
-    } else { showAlert(`${p.name} only accepts .${fmt} files. Install UVtools (free) so the app can convert the file, then try again.`); return; }
-  }
+  if (fmt === 'ctbenc' && !last.ctb) fmt = 'ctb';
+  if (fmt !== 'ctb' && fmt !== 'ctbenc' && !(await getCaps()).convert) { showAlert(`${p.name} only accepts .${fmt} files, which ArchNest can't write yet. Pick "Encrypted CTB" or "Plain CTB" under File type if the printer also reads CTB, or save an STL and slice it in the printer's own software.`); return; }
   let name = ($('sendName').value.trim() || last.name).replace(/\.[^.]+$/, '') + '.' + (fmt === 'ctbenc' ? 'ctb' : fmt);
   const start = $('sendStart').checked;
   if (start && !(await askConfirm(`"${name}" is uploaded to ${p.name} and the print starts right away.\n\nMake sure the vat has resin and the build plate is clean.`, { title: 'Start printing now?', ok: 'Upload and start' }))) return;
   $('btnDoSend').disabled = true;
   const log = (t) => { $('sendLog').textContent = t; };
   try {
-    const qs = new URLSearchParams({ ip: p.ip, id: p.id || '', mb: p.mb || '', proto: p.proto || 'sdcp', fmt, name, start: start ? '1' : '0' });
-    const res = await fetch('/api/send?' + qs, { method: 'POST', body: last.blob });
+    let body = last.blob;
+    if (fmt === 'ctbenc') { log('Preparing the file for the printer…'); body = await encryptedBlob(); }
+    const qs = new URLSearchParams({ ip: p.ip, id: p.id || '', mb: p.mb || '', proto: p.proto || 'sdcp', fmt: fmt === 'ctbenc' ? 'ctb' : fmt, name, start: start ? '1' : '0' });
+    const res = await fetch('/api/send?' + qs, { method: 'POST', body });
     const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '', up0 = null;
     for (;;) {
       const { value, done } = await reader.read();
@@ -484,15 +492,15 @@ async function readSettingsFile(file) {
     if (r) return [r];
   }
   if (['ctb', 'cbddlp', 'photon'].includes(ext)) {
-    const r = parseCtb(buf, name);
+    const r = parseCtb(buf, name) || (await parseEncryptedCtb(buf, name));
     if (r) return [r];
   }
-  // everything else (and encrypted CTB): ask UVtools through the local helper
-  if (!(await checkHelper())) throw new Error(`To import .${ext} files, open the app with "Start Teeth Arranger.bat" (it uses UVtools to read the file).`);
+  // other sliced formats: read through the local helper when it can
+  if (!(await checkHelper()) || !(await getCaps()).convert) throw new Error(`ArchNest can't read .${ext} files yet. Import a ChiTuBox .cfgx profile or a .ctb file instead.`);
   const res = await fetch('/api/inspect?name=' + encodeURIComponent(name), { method: 'POST', body: buf });
   const j = await res.json();
   if (!res.ok) throw new Error(j.error || 'Could not read the file');
-  return [fromUVtoolsProps(j, name)];
+  return [fromProps(j, name)];
 }
 
 async function importFile(file) {
@@ -565,6 +573,14 @@ export function initPrint(c) {
   $('btnAddIp').onclick = addByIp;
   $('btnForget').onclick = forgetPrinter;
   $('btnDoSend').onclick = doSend;
+  // File type is remembered per printer
+  $('sendPrinter').addEventListener('change', syncSendType);
+  $('sendType').onchange = () => {
+    const p = netPrinters[+$('sendPrinter').value];
+    if (!p) return;
+    if ($('sendType').value === 'auto') delete p.fileType; else p.fileType = $('sendType').value;
+    saveNet();
+  };
   initExposure();
   checkHelper();
   updateSummary();
@@ -612,7 +628,7 @@ async function generateExpo(params) {
     const res = await buildExposureTest({ machine: m, resin: r, times: params.times, test, height: params.height, dead: ctx.dead(), layerSeconds },
       (i, n) => { $('sliceInfo').textContent = `Building exposure test: layer ${i} / ${n}…`; });
     const safe = r.name.replace(/[^\w.-]+/g, '_').slice(0, 40);
-    last = { blob: res.blob, name: `exposure_test_${test}_${ts[0]}-${ts[ts.length - 1]}s_${safe}.ctb`, resX: m.resX, resY: m.resY,
+    last = { blob: res.blob, ctb: res.params, name: `exposure_test_${test}_${ts[0]}-${ts[ts.length - 1]}s_${safe}.ctb`, resX: m.resX, resY: m.resY,
       stats: { printTime: res.printTime, volumeMl: res.volumeMl, grams: res.grams, layers: res.layers, heightMm: res.heightMm, models: `${res.cells.length} test cells` } };
     $('sliceInfo').innerHTML = `✅ Exposure test ready (${test} exposure, ${range}). Use <b>Save .ctb</b> or <b>Send to printer…</b>.<br>` +
       `<span class="dim">Needs a printer that follows per-layer settings (ChiTu boards with CTB v4/v5 do). If every cell looks the same, your printer ignores them.</span>`;
