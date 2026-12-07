@@ -2,6 +2,9 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.18
+- **Add and delete printers.** *+ New printer* under the printer list adds a printer by name; set its resolution and build size below and it keeps them. *Delete* removes the selected printer (built-in ones too; *Restore built-in* brings them back).
+
 ## 1.0.17
 - **Export STL: solid, flat base.** Each model is cut at the plate (or at the support height for a cut model on supports), exactly where ArchNest cuts it when slicing, and the cut is closed with a flat base, including the ring-shaped base of hollow models. Before, the exported file still had the part below the plate, which ChiTuBox showed red and PreForm sliced into thin slivers on the first layers.
 - The exported STL is named after the models, the same way as the sliced file.

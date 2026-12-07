@@ -16,21 +16,35 @@ import { deadDist, deadLabel } from './deadzones.js';
 import { columnMap, hollowInfo, autoHoles, probeHole, fitBaseHole, edgeAlong, holeGeometry } from './holes.js';
 
 // ---------------- settings ----------------
-const PRINTERS = {
+const BUILTIN_PRINTERS = {
   revo16k: { name: 'Phrozen Sonic Mighty Revo 16K', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230 },
   revo14k: { name: 'Phrozen Sonic Mighty Revo 14K', w: 223.78, d: 126.98, h: 235, resX: 13320, resY: 5120 },
 };
-// printers added by importing other slicers' files
+// printers the user added (+ New printer) or that came from importing other slicers' files
 const userPrinters = JSON.parse(localStorage.getItem('ta.userPrinters') || '{}');
-Object.assign(PRINTERS, userPrinters);
-PRINTERS.custom = { name: 'Custom printer', w: 200, d: 120, h: 200, resX: 15120, resY: 6230 };
+// built-in printers the user deleted from the list
+const hiddenPrinters = new Set(JSON.parse(localStorage.getItem('ta.hiddenPrinters') || '[]'));
+const PRINTERS = {};
+// list order: built-in printers, the user's printers, then "Custom printer"
+function rebuildPrinters() {
+  for (const k of Object.keys(PRINTERS)) delete PRINTERS[k];
+  for (const [k, p] of Object.entries(BUILTIN_PRINTERS)) if (!hiddenPrinters.has(k)) PRINTERS[k] = p;
+  Object.assign(PRINTERS, userPrinters);
+  PRINTERS.custom = { name: 'Custom printer', w: 200, d: 120, h: 200, resX: 15120, resY: 6230 };
+}
+rebuildPrinters();
+const savePrinters = () => {
+  localStorage.setItem('ta.userPrinters', JSON.stringify(userPrinters));
+  localStorage.setItem('ta.hiddenPrinters', JSON.stringify([...hiddenPrinters]));
+};
 const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3, deadTool: 'spot', deadBrush: 2, deadErase: 3,
   cutH: 1, hollowWall: 2, hollowMode: 'off', holeD: 3, ventD: 3, ventN: 2, ventBase: true,
   supTip: 0.4, supTipLen: 1.2, supSpacing: 2.5, supAngle: 45, supInternal: true,
   supPillar: 1.0, supFoot: 2.0, supLift: 5, supBrace: true, supBraceD: 0.8, supBraceH: 3,
   raftType: 'mini', raftT: 1.0, raftGap: 3, raftR: 3, supStruct: 'classic', treeDist: 4, tiltDeg: 20 };
 const S = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('ta.settings') || '{}') };
-if (!PRINTERS[S.printer]) S.printer = S.printer === 'revo' ? 'revo14k' : 'revo16k';
+if (S.printer === 'revo') S.printer = 'revo14k';
+if (!PRINTERS[S.printer]) S.printer = Object.keys(PRINTERS)[0];
 if (S.printer !== 'custom') Object.assign(S, { w: PRINTERS[S.printer].w, d: PRINTERS[S.printer].d, h: PRINTERS[S.printer].h || 235, resX: PRINTERS[S.printer].resX, resY: PRINTERS[S.printer].resY });
 const saveSettings = () => localStorage.setItem('ta.settings', JSON.stringify(S));
 const deadKey = () => `ta.dead.${S.printer}`;
@@ -1017,16 +1031,54 @@ function bindNum(id, key, after) {
   el.addEventListener('change', () => { const v = parseFloat(el.value); if (!isNaN(v)) { S[key] = v; saveSettings(); after && after(); } });
 }
 const pSel = $('printer');
-for (const [k, p] of Object.entries(PRINTERS)) pSel.add(new Option(p.name, k));
-pSel.value = S.printer;
+function fillPrinterSelect() {
+  pSel.innerHTML = '';
+  for (const [k, p] of Object.entries(PRINTERS)) pSel.add(new Option(p.name, k));
+  pSel.value = S.printer;
+  $('btnPrinterDel').disabled = S.printer === 'custom';
+  $('btnPrinterRestore').hidden = !hiddenPrinters.size;
+}
+fillPrinterSelect();
 pSel.onchange = () => {
   S.printer = pSel.value;
   if (S.printer !== 'custom') Object.assign(S, { w: PRINTERS[S.printer].w, d: PRINTERS[S.printer].d, h: PRINTERS[S.printer].h || 235, resX: PRINTERS[S.printer].resX, resY: PRINTERS[S.printer].resY });
   for (const k of ['plateW', 'plateD', 'plateH', 'resX', 'resY']) $(k).value = S[{ plateW: 'w', plateD: 'd', plateH: 'h', resX: 'resX', resY: 'resY' }[k]];
   dead = JSON.parse(localStorage.getItem(deadKey()) || '[]'); deadUndo.length = 0;
+  $('btnPrinterDel').disabled = S.printer === 'custom';
   saveSettings(); buildPlate(); buildDead(); resetCamera(); scheduleValidate(); renderTabs();
 };
-const plateChanged = () => { S.printer = 'custom'; pSel.value = 'custom'; saveSettings(); buildPlate(); buildDead(); scheduleValidate(); };
+// editing the size or resolution: a printer the user added keeps the new values,
+// a built-in printer switches to "Custom printer"
+const plateChanged = () => {
+  const up = userPrinters[S.printer];
+  if (up) { Object.assign(up, { w: S.w, d: S.d, h: S.h, resX: S.resX, resY: S.resY }); savePrinters(); }
+  else { S.printer = 'custom'; pSel.value = 'custom'; $('btnPrinterDel').disabled = true; }
+  saveSettings(); buildPlate(); buildDead(); scheduleValidate(); renderTabs();
+};
+$('btnPrinterAdd').onclick = async () => {
+  const base = PRINTERS[S.printer];
+  const name = (await askText('Name of the new printer', S.printer === 'custom' ? 'My printer' : `${base.name} (copy)`))?.trim();
+  if (!name) return;
+  if (Object.values(PRINTERS).some((p) => p.name.toLowerCase() === name.toLowerCase())) { await showAlert(`There is already a printer called "${name}".`); return; }
+  const key = 'user_' + Date.now().toString(36);
+  userPrinters[key] = { name, w: S.w, d: S.d, h: S.h || 235, resX: S.resX, resY: S.resY, user: true };
+  savePrinters(); rebuildPrinters();
+  S.printer = key; fillPrinterSelect(); pSel.onchange();
+  await showAlert(`"${name}" is added, with the size and resolution shown now. Change Res X / Res Y, Width, Depth and Height below to match the printer; it keeps what you enter.`, { title: 'New printer' });
+};
+$('btnPrinterDel').onclick = async () => {
+  const k = S.printer;
+  if (k === 'custom') return;
+  const name = PRINTERS[k].name;
+  if (!(await askConfirm(`Delete "${name}" from the printer list? Its dead zones are deleted too.`, { title: 'Delete printer', ok: 'Delete', danger: true }))) return;
+  if (userPrinters[k]) delete userPrinters[k]; else hiddenPrinters.add(k);
+  localStorage.removeItem(`ta.dead.${k}`);
+  savePrinters(); rebuildPrinters();
+  S.printer = Object.keys(PRINTERS)[0]; fillPrinterSelect(); pSel.onchange();
+};
+$('btnPrinterRestore').onclick = () => {
+  hiddenPrinters.clear(); savePrinters(); rebuildPrinters(); fillPrinterSelect(); renderTabs();
+};
 bindNum('plateW', 'w', plateChanged);
 bindNum('plateD', 'd', plateChanged);
 bindNum('plateH', 'h', plateChanged);
@@ -1669,13 +1721,7 @@ function addPrinter(m, fileName) {
   const key = 'user_' + Date.now().toString(36);
   const p = { name, w: m.w, d: m.d, h: m.h || 0, resX: m.resX, resY: m.resY, user: true };
   userPrinters[key] = p;
-  localStorage.setItem('ta.userPrinters', JSON.stringify(userPrinters));
-  // insert before "Custom printer"
-  const rebuilt = {};
-  for (const [k, v] of Object.entries(PRINTERS)) { if (k === 'custom') rebuilt[key] = p; rebuilt[k] = v; }
-  for (const k of Object.keys(PRINTERS)) delete PRINTERS[k];
-  Object.assign(PRINTERS, rebuilt);
-  pSel.add(new Option(name, key), pSel.querySelector('option[value=custom]'));
+  savePrinters(); rebuildPrinters(); fillPrinterSelect();
   return name;
 }
 

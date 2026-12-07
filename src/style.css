@@ -37,6 +37,7 @@ section { border-top: 1px solid var(--line); padding: 12px 0; }
 .row input, .row select { width: 100%; }
 input[type=number], select { background: var(--bg); color: var(--text2); border: 1px solid var(--line2); border-radius: 4px; padding: 4px 6px; font: inherit; }
 #printer { width: 100%; }
+#btnPrinterAdd, #btnPrinterDel { white-space: nowrap; }
 #deadR { width: 60px; }
 .check { display: flex; gap: 6px; align-items: flex-start; margin-top: 8px; color: var(--muted); font-size: 12px; }
 button { background: var(--btn); color: var(--text2); border: 1px solid var(--line3); border-radius: 4px; padding: 6px 10px; font: inherit; cursor: pointer; }

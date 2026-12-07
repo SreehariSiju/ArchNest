@@ -8,7 +8,11 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.17
+## What's new in 1.0.18
+
+- **Add and delete printers:** *+ New printer* under the printer list adds a printer by name; set its resolution and build size below and it keeps them. *Delete* removes the selected printer (built-in ones too; *Restore built-in* brings them back).
+
+## New in 1.0.17
 
 - **Export STL gives a solid, flat base:** models are cut where ArchNest cuts them and the base is closed, so ChiTuBox, PreForm and other slicers show the same model ArchNest prints (before, the part below the plate was still in the file and showed red or as slivers on the first layer). The STL file is named after the models, like the sliced file.
 

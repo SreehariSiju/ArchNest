@@ -15,6 +15,11 @@
       <section>
         <h2>Printer</h2>
         <select id="printer"></select>
+        <div class="btns">
+          <button id="btnPrinterAdd" title="Add a printer: give it a name, then set its size and resolution below">+ New printer</button>
+          <button id="btnPrinterDel" title="Delete the selected printer from the list">Delete</button>
+          <button id="btnPrinterRestore" class="linkBtn" title="Show the built-in printers you deleted again" hidden>Restore built-in</button>
+        </div>
         <div class="row" id="resRow">
           <label>Res X (px) <input id="resX" type="number" step="1" /></label>
           <label>Res Y (px) <input id="resY" type="number" step="1" /></label>

@@ -95,6 +95,9 @@ Please don't upload patient files or names. A screenshot or a photo of the print
 
 ## What's new
 
+**1.0.18**
+- **Add and delete printers:** *+ New printer* under the printer list adds a printer by name; set its resolution and build size below and it keeps them. *Delete* removes the selected printer (built-in ones too; *Restore built-in* brings them back).
+
 **1.0.17**
 - **Export STL gives a solid, flat base:** models are cut where ArchNest cuts them and the base is closed, so ChiTuBox, PreForm and other slicers show the same model ArchNest prints (before, the part below the plate was still in the file and showed red or as slivers on the first layer). The STL file is named after the models, like the sliced file.
 
@@ -190,6 +193,7 @@ The left panel holds everything about *how* you print.
 
 **Printer**
 - Built-in profiles for the **Phrozen Sonic Mighty Revo 16K** and **14K**, plus a **Custom printer** with your own resolution and build size.
+- **+ New printer** adds your own printer by name; set its resolution and build size and it keeps them. **Delete** removes the selected printer (**Restore built-in** brings the Phrozen profiles back).
 - Importing a print file or profile from another printer adds that printer to the list automatically.
 - Shows the LCD resolution, build volume and pixel size.
 
