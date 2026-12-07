@@ -2,6 +2,9 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.13
+- Home view button now sits centred under the view cube, with a house icon.
+
 ## 1.0.12
 - **Accuracy test** in *Calibrate*: five 10 mm cubes (four corners and the centre) on a new build tab, to measure with calipers how true to size the printer prints across the plate. *Calibration test…* now offers the resin exposure test or the accuracy test.
 - **Home view** button (⌂) next to the view cube: the whole plate seen at a slant from the front.

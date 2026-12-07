@@ -95,9 +95,12 @@ Please don't upload patient files or names. A screenshot or a photo of the print
 
 ## What's new
 
+**1.0.13**
+- Home view button centred under the view cube.
+
 **1.0.12**
 - **Accuracy test:** *Calibrate → Calibration test… → Accuracy test* puts five 10 mm cubes on a new plate, one in each corner and one in the centre. Print them and measure with calipers to see how true to size your printer is across the whole plate.
-- **Home view** button (⌂) next to the view cube: the whole plate at a slant from the front, in one click.
+- **Home view** button under the view cube: the whole plate at a slant from the front, in one click.
 - **Check for updates** at the bottom of the left panel. ArchNest also checks once when it starts and tells you when a new version is out.
 - A fresh install starts with one generic resin profile to adjust for your resin.
 
