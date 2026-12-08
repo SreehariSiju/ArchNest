@@ -11,4 +11,10 @@ contextBridge.exposeInMainWorld('archnest', {
     if (!p) return Promise.reject(new Error('no path'));
     return ipcRenderer.invoke('read-dropped', p);
   },
+  // updates inside the app (see electron/main.mjs)
+  update: {
+    info: () => ipcRenderer.invoke('update-info'),
+    download: (version) => ipcRenderer.invoke('update-download', version),
+    install: () => ipcRenderer.invoke('update-install'),
+  },
 });

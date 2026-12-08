@@ -95,6 +95,9 @@ Please don't upload patient files or names. A screenshot or a photo of the print
 
 ## What's new
 
+**1.0.25**
+- **Updates inside the app:** ArchNest checks for a new version quietly in the background and downloads it. A small green arrow appears next to *Feedback* when it is ready; click it and choose *Restart and update*, and ArchNest updates itself and opens again, with your builds, settings, resins and dead zones kept. Nothing pops up by itself. (Portable and Linux copies: the arrow opens the download page.)
+
 **1.0.24**
 - **Simpler view cube arrows:** ▲ goes up one step and stops at the top, ▼ stops at the bottom, ◀ ▶ turn round the plate (front, right, back, left), and from the top or bottom ◀ ▶ drop to that side. Every click lands exactly on a face.
 

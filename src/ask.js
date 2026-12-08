@@ -120,23 +120,54 @@ export async function latestRelease() {
   const j = await r.json();
   return { version: String(j.tag_name || '').replace(/^v/, ''), url: j.html_url, notes: j.body || '' };
 }
-// quiet = automatic check at start: only speaks up when there is a new version it hasn't shown yet
-export async function checkForUpdates(current, quiet = false) {
+// first lines of the release notes, without markdown symbols, starting at the "what's new" part when there is one
+function noteLines(rel) {
+  let notes = rel.notes;
+  const at = notes.search(/^#+ .*new/im); if (at >= 0) notes = notes.slice(at);
+  return notes.split(/\r?\n/).map((l) => l.replace(/[#*`>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim()).filter(Boolean).slice(0, 8).join('\n');
+}
+// The installed Windows app downloads the new installer itself and installs it on "Restart and update".
+// A portable copy, Linux, or the page in a browser can only point to the download page.
+const updater = () => (window.archnest && window.archnest.update) || null;
+let readyVersion = null, downloading = null;
+function download(rel) {
+  if (readyVersion === rel.version) return Promise.resolve(true);
+  if (!downloading) downloading = updater().download(rel.version).then(() => { readyVersion = rel.version; return true; }).finally(() => { downloading = null; });
+  return downloading;
+}
+export async function offerInstall(rel, current) {
+  const go = await askConfirm(`ArchNest ${rel.version} is downloaded and ready (you have ${current}).\n\n${noteLines(rel)}\n\nArchNest closes, updates and opens again in a few seconds. Your builds, settings, resins and dead zones are kept.`,
+    { title: 'Update ready', ok: 'Restart and update', cancel: 'Later' });
+  if (!go) return;
+  try { await updater().install(); } catch (e) { showAlert(`Could not start the update (${e.message}).`, { title: 'Update' }); }
+}
+// quiet = the automatic check in the background: never shows a message, only calls onState
+// onState({ version, mode: 'downloading' | 'ready' | 'page', rel })
+export async function checkForUpdates(current, quiet = false, onState = () => {}) {
   let rel;
   try { rel = await latestRelease(); } catch (e) {
     if (!quiet) showAlert(`Could not check for updates (${e.message}). Check your internet connection, or look at the Releases page on GitHub.`, { title: 'Check for updates' });
     return null;
   }
-  const has = rel.version && newer(rel.version, current);
-  if (!has) { if (!quiet) showAlert(`You have the latest version (${current}).`, { title: 'ArchNest is up to date' }); return rel; }
-  if (quiet && localStorage.getItem('ta.updateShown') === rel.version) return rel;
-  localStorage.setItem('ta.updateShown', rel.version);
-  // first lines of the release notes, without markdown symbols, starting at the "what's new" part when there is one
-  let notes = rel.notes;
-  const at = notes.search(/^#+ .*new/im); if (at >= 0) notes = notes.slice(at);
-  const lines = notes.split(/\r?\n/).map((l) => l.replace(/[#*`>]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim()).filter(Boolean).slice(0, 8);
-  const go = await askConfirm(`ArchNest ${rel.version} is out (you have ${current}).\n\n${lines.join('\n')}\n\nDownload the installer from the release page, run it, and your settings, resins and dead zones are kept.`,
-    { title: 'Update available', ok: 'Open download page', cancel: 'Later' });
-  if (go) window.open(rel.url, '_blank');
+  if (!rel.version || !newer(rel.version, current)) { if (!quiet) showAlert(`You have the latest version (${current}).`, { title: 'ArchNest is up to date' }); return rel; }
+  let can = false;
+  try { can = !!updater() && (await updater().info()).canInstall; } catch { can = false; }
+  if (can) {
+    if (readyVersion !== rel.version) onState({ version: rel.version, mode: 'downloading', rel });
+    try {
+      await download(rel);
+      onState({ version: rel.version, mode: 'ready', rel });
+      if (!quiet) await offerInstall(rel, current);
+      return rel;
+    } catch (e) {
+      if (!quiet) showAlert(`Could not download the update (${e.message}). You can get it from the Releases page on GitHub.`, { title: 'Update' });
+    }
+  }
+  onState({ version: rel.version, mode: 'page', rel });
+  if (!quiet) {
+    const go = await askConfirm(`ArchNest ${rel.version} is out (you have ${current}).\n\n${noteLines(rel)}\n\nDownload the installer from the release page and run it. Your settings, resins and dead zones are kept.`,
+      { title: 'Update available', ok: 'Open download page', cancel: 'Later' });
+    if (go) window.open(rel.url, '_blank');
+  }
   return rel;
 }

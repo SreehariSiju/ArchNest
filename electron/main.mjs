@@ -2,6 +2,11 @@
 // and shows the UI in its own window.
 import { app, BrowserWindow, shell, Menu, dialog, ipcMain } from 'electron';
 import fs from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +25,52 @@ ipcMain.handle('read-dropped', async (e, p) => {
     await new Promise((r) => setTimeout(r, 100));
   }
   throw last || new Error('empty file');
+});
+
+// ---- updates inside the app (Windows installer copy only) ----
+// The page finds a newer release; here the matching installer is downloaded in the background,
+// checked against the SHA-256 GitHub lists for it, and run silently when the user says so.
+// The installer keeps the install folder and all saved data, then opens ArchNest again.
+const REPO = 'SreehariSiju/ArchNest';
+const canSelfUpdate = () => process.platform === 'win32' && app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE;
+let readyUpdate = null; // { version, file }
+async function sha256File(file) {
+  const h = crypto.createHash('sha256');
+  for await (const chunk of createReadStream(file)) h.update(chunk);
+  return h.digest('hex');
+}
+ipcMain.handle('update-info', () => ({ canInstall: canSelfUpdate(), version: app.getVersion() }));
+ipcMain.handle('update-download', async (e, version) => {
+  if (!canSelfUpdate()) throw new Error('this copy of ArchNest cannot update itself');
+  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('bad version');
+  if (readyUpdate && readyUpdate.version === version) return true;
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/v${version}`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'ArchNest' } });
+  if (!r.ok) throw new Error(`GitHub answered ${r.status}`);
+  const name = `ArchNest-Setup-${version}.exe`;
+  const asset = ((await r.json()).assets || []).find((a) => a.name === name);
+  if (!asset) throw new Error('the installer is not in that release yet');
+  const want = typeof asset.digest === 'string' && asset.digest.startsWith('sha256:') ? asset.digest.slice(7).toLowerCase() : null;
+  const dir = path.join(app.getPath('userData'), 'updates');
+  await fs.mkdir(dir, { recursive: true });
+  for (const f of await fs.readdir(dir)) if (f !== name) await fs.rm(path.join(dir, f), { force: true }); // older downloads
+  const file = path.join(dir, name);
+  const good = async (f) => { try { return (await fs.stat(f)).size === asset.size && (!want || (await sha256File(f)) === want); } catch { return false; } };
+  if (!(await good(file))) { // not downloaded yet (or an earlier download broke off)
+    const res = await fetch(asset.browser_download_url, { headers: { 'User-Agent': 'ArchNest' } });
+    if (!res.ok || !res.body) throw new Error(`download failed (${res.status})`);
+    await pipeline(Readable.fromWeb(res.body), createWriteStream(file + '.part'));
+    if (!(await good(file + '.part'))) { await fs.rm(file + '.part', { force: true }); throw new Error('the download was damaged, try again later'); }
+    await fs.rename(file + '.part', file);
+  }
+  readyUpdate = { version, file };
+  return true;
+});
+ipcMain.handle('update-install', () => {
+  if (!readyUpdate) throw new Error('no update downloaded');
+  // /S = silent, --updated = keep shortcuts and settings, --force-run = open ArchNest again when done
+  spawn(readyUpdate.file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+  setTimeout(() => app.quit(), 200);
+  return true;
 });
 
 let win = null;

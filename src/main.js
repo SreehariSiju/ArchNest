@@ -7,7 +7,7 @@ import { plateName } from './naming.js';
 import { request, fire } from './client.js';
 import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice } from './print.js';
 import * as store from './store.js';
-import { askText, askConfirm, showAlert, openFeedback, askChoice, checkForUpdates } from './ask.js';
+import { askText, askConfirm, showAlert, openFeedback, askChoice, checkForUpdates, offerInstall } from './ask.js';
 import { readZip } from './zip.js';
 import { buildExpoPreview, disposeGroup } from './expoPreview.js';
 import { SUPPORT_DEFAULTS, autoSupportPoints, supportGeometry, liftFor, tipBase } from './supports.js';
@@ -1771,11 +1771,23 @@ function setTheme(t) {
 }
 $('btnTheme').onclick = () => setTheme(theme === 'light' ? 'dark' : 'light');
 $('btnFeedback').onclick = () => openFeedback(__APP_VERSION__); // eslint-disable-line no-undef (set by vite)
-// version + updates: checked once at start (quietly), or by hand
+// version + updates: checked quietly in the background at start (and every 6 hours), or by hand.
+// When a newer version is found, a small green arrow appears next to Feedback; nothing pops up by itself.
 $('appVer').textContent = `ArchNest ${__APP_VERSION__}`; // eslint-disable-line no-undef
-const markUpdate = (rel) => { if (rel && rel.version && rel.version !== __APP_VERSION__ && rel.version.localeCompare(__APP_VERSION__, undefined, { numeric: true }) > 0) { $('btnUpdate').textContent = `Update to ${rel.version}`; $('btnUpdate').classList.add('new'); } }; // eslint-disable-line no-undef
-$('btnUpdate').onclick = () => checkForUpdates(__APP_VERSION__).then(markUpdate); // eslint-disable-line no-undef
-setTimeout(() => checkForUpdates(__APP_VERSION__, true).then(markUpdate), 4000); // eslint-disable-line no-undef
+let updState = null;
+const showUpdate = (s) => {
+  updState = s;
+  const icon = $('btnUpdIcon'), link = $('btnUpdate');
+  if (s.mode === 'downloading') { link.textContent = `Downloading ${s.version}…`; return; }
+  icon.hidden = false;
+  icon.title = s.mode === 'ready' ? `ArchNest ${s.version} is ready: click to restart and update` : `ArchNest ${s.version} is out: click to open the download page`;
+  link.textContent = `Update to ${s.version}`; link.classList.add('new');
+};
+$('btnUpdIcon').onclick = () => { if (!updState) return; if (updState.mode === 'ready') offerInstall(updState.rel, __APP_VERSION__); else checkForUpdates(__APP_VERSION__, false, showUpdate); }; // eslint-disable-line no-undef
+$('btnUpdate').onclick = () => checkForUpdates(__APP_VERSION__, false, showUpdate); // eslint-disable-line no-undef
+const quietCheck = () => checkForUpdates(__APP_VERSION__, true, showUpdate); // eslint-disable-line no-undef
+setTimeout(quietCheck, 4000);
+setInterval(quietCheck, 6 * 3600 * 1000);
 setTheme(theme);
 resize();
 resetCamera();

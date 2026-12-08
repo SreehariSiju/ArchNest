@@ -19,6 +19,10 @@ body.light #islandInfo .ok { color: #1f8a43; }
 body.light .warn { color: #b26a00; }
 #btnTheme { float: right; padding: 2px 8px; font-size: 13px; line-height: 1.2; }
 #btnFeedback { float: right; margin-right: 6px; padding: 3px 9px; font-size: 12px; font-weight: 500; line-height: 1.2; }
+/* small green arrow next to Feedback: a newer ArchNest is downloaded / available */
+#btnUpdIcon { float: right; margin-right: 6px; padding: 2px 6px; line-height: 0; color: #fff; background: #2e9e5b; border-color: #2e9e5b; }
+#btnUpdIcon:hover { background: #37b26a; }
+#btnUpdIcon[hidden] { display: none; }
 .fbDlg .askMsg p { margin: 0 0 10px; }
 .fbDlg .fbOpt { display: block; width: 100%; text-align: left; margin: 0 0 8px; padding: 9px 12px; }
 .fbDlg .fbOpt b { display: block; color: var(--strong); font-size: 13px; }
