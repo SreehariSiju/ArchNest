@@ -701,10 +701,24 @@ async function arrange(timeMs) {
     tick();
   }
   const total = models.length;
-  const res = await request({
-    type: 'arrange', ids: models.map((m) => m.id), plateW: S.w, plateD: S.d, c: S.cell, gap: S.gap,
+  const run = (ids) => request({
+    type: 'arrange', ids, plateW: S.w, plateD: S.d, c: S.cell, gap: S.gap,
     margin: S.margin, stepDeg: S.step, dead, timeMs, extra: supClearance(),
   }, [], (p) => { busy = `Squeezing… best so far ${p.placed}/${p.total} placed (${p.tries} layouts tried)`; updateStatus(); });
+  let res = await run(models.map((m) => m.id));
+  // Plate full: the models left off should be the last ones by name (U1-U9 with room for 8 leaves U9 off).
+  // Arrange again with only the first ones by name; keep that if they all fit, else keep the first result.
+  if (res.unplaced.length && res.placements.length) {
+    const byName = [...models].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+    const keep = byName.slice(0, res.placements.length).map((m) => m.id);
+    const placed = new Set(res.placements.map((p) => p.id));
+    if (!keep.every((id) => placed.has(id))) {
+      const res2 = await run(keep);
+      if (!res2.unplaced.length) res = { ...res2, unplaced: byName.slice(keep.length).map((m) => m.id) };
+    }
+    const rank = new Map(byName.map((m, i) => [m.id, i]));
+    res.unplaced.sort((a, b) => rank.get(a) - rank.get(b)); // parked in name order
+  }
   const byId = new Map(models.map((m) => [m.id, m]));
   for (const p of res.placements) {
     const m = byId.get(p.id); if (!m) continue;
@@ -996,6 +1010,15 @@ async function act(a) {
 }
 $('toolbar').addEventListener('click', (e) => { const a = e.target.dataset.act; if (a) act(a); });
 window.addEventListener('keydown', (e) => {
+  // Ctrl+A outside a text box never selects the page's text (side panels, labels and so on)
+  const typing = (e.target.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'file'].includes(e.target.type)) || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !typing) {
+    e.preventDefault();
+    if (document.querySelector('.modal.show')) return;
+    e.target.blur?.();
+    models.forEach((m) => selected.add(m)); colorize();
+    return;
+  }
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return; // normal text editing there
   if (document.querySelector('.modal.show')) return;
   const k = e.key.toLowerCase();

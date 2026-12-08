@@ -8,7 +8,13 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.20
+## What's new in 1.0.21
+
+- **Full plate leaves out the last models by name:** import Upper 1–9 when only 8 fit and Upper 9 is the one parked beside the plate. Parked models are lined up in name order.
+- **Delete** button for resin profiles in the side panel, next to *+ New resin* and *Import…*.
+- Ctrl+A no longer highlights all the text in the side panels; it selects all models (inside a text box it still selects the text).
+
+## New in 1.0.20
 
 - **Resin settings named and grouped like ChiTuBox:** *Print* (layer height, exposure, transition layers, rest times) and *Lift and Retract* (distances and speeds shown as "first + second", with the first retract part worked out for you), so settings read the same as in ChiTuBox. The transition time step is shown too.
 

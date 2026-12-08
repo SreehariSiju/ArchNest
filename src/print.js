@@ -626,11 +626,15 @@ export function initPrint(c) {
   };
   $('btnResinImport').onclick = () => $('resinFile').click();
   $('resinFile').onchange = async (e) => { const files = [...e.target.files]; e.target.value = ''; for (const f of files) await importFile(f); };
-  $('btnResinDel').onclick = async () => {
-    if (resins.length < 2) { showAlert('Keep at least one profile.'); return; }
+  // delete the selected resin profile (Delete in the side panel and in the Settings window)
+  const deleteResin = async () => {
+    if (resins.length < 2) { showAlert('This is the only resin profile, so it cannot be deleted. Add another one first.'); return; }
     if (!(await askConfirm('This resin profile is deleted for good.', { title: `Delete "${resins[resinIdx].name}"?`, ok: 'Delete', danger: true }))) return;
-    resins.splice(resinIdx, 1); resinIdx = 0; saveResins(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate();
+    resins.splice(resinIdx, 1); resinIdx = Math.max(0, resinIdx - 1); saveResins(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate();
+    ctx.changed && ctx.changed();
   };
+  $('btnResinDel').onclick = deleteResin;
+  $('btnResinDelSide').onclick = deleteResin;
   $('btnResinReset').onclick = () => { const n = $('rf_name').value; resins[resinIdx] = { ...structuredClone(DEFAULT_RESIN), name: n }; openResinPage(); };
   document.querySelectorAll('.modal .close').forEach((b) => (b.onclick = () => b.closest('.modal').classList.remove('show')));
   $('btnSlice').onclick = slice;
