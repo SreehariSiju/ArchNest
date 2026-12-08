@@ -1598,7 +1598,7 @@ const cubeScene = new THREE.Scene();
 const cubeCam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
 cubeCam.up.set(0, 0, 1);
 cubeScene.add(new THREE.AmbientLight(0xffffff, 2.2));
-const CUBE_SIZE = 96, CUBE_TOP = 46, CUBE_RIGHT = 10;
+const CUBE_SIZE = 96, CUBE_TOP = 66, CUBE_RIGHT = 32;
 const faceTex = (txt) => {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d');
@@ -1615,6 +1615,25 @@ const cube = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), CUBE_FACES.map(([t])
 cube.rotation.x = Math.PI / 2;
 cubeScene.add(cube);
 cube.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.002, 1.002, 1.002)), new THREE.LineBasicMaterial({ color: 0x8b8f99 })));
+// X / Y / Z axis lines from the front-left-bottom corner (red, green, blue), like the plate's axes
+{
+  const o = new THREE.Vector3(-0.5, -0.5, -0.5), L = 1.12;
+  const axisLabel = (txt, color) => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d'); g.fillStyle = color; g.font = '700 48px Segoe UI, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 32, 34);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); sp.scale.setScalar(0.3); return sp;
+  };
+  for (const [d, col, name] of [[[1, 0, 0], '#e5484d', 'X'], [[0, 1, 0], '#46a758', 'Y'], [[0, 0, 1], '#3b82f6', 'Z']]) {
+    const dir = new THREE.Vector3(...d), end = o.clone().addScaledVector(dir, L);
+    // a thin rod (WebGL lines are always 1 px)
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, L, 8), new THREE.MeshBasicMaterial({ color: col }));
+    rod.position.copy(o).addScaledVector(dir, L / 2);
+    rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    cubeScene.add(rod);
+    const lab = axisLabel(name, col); lab.position.copy(end).addScaledVector(dir, 0.1); lab.renderOrder = 3; cubeScene.add(lab);
+  }
+}
 function renderCube() {
   const r = view.getBoundingClientRect();
   const dir = camera.position.clone().sub(controls.target).normalize();
@@ -1689,6 +1708,18 @@ function cubeClick(e) {
   camAnim = { from, to, t0: performance.now() };
   return true;
 }
+// triangles around the cube: ◀ ▶ turn the view 90° about the vertical, ▲ ▼ tilt 90°, up to straight above or below
+document.querySelectorAll('.camArrow').forEach((b) => (b.onclick = () => {
+  const off = camera.position.clone().sub(controls.target), R = off.length();
+  let az = Math.atan2(off.y, off.x), el = Math.asin(Math.max(-1, Math.min(1, off.z / R)));
+  const q = Math.PI / 2, lim = q - 0.0015;
+  if (b.dataset.dir === 'left') az -= q;
+  if (b.dataset.dir === 'right') az += q;
+  if (b.dataset.dir === 'up') el = Math.min(lim, el + q);
+  if (b.dataset.dir === 'down') el = Math.max(-lim, el - q);
+  const to = new THREE.Vector3(R * Math.cos(el) * Math.cos(az), R * Math.cos(el) * Math.sin(az), R * Math.sin(el)).add(controls.target);
+  camAnim = { from: camera.position.clone(), to, t0: performance.now() };
+}));
 // ⌂ button: glide back to the home view
 $('btnHome').onclick = () => {
   const from = camera.position.clone().sub(controls.target);

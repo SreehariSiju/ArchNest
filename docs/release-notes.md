@@ -8,7 +8,11 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.21
+## What's new in 1.0.22
+
+- **View cube controls:** small triangles on each side of the cube turn the view 90° to the next face (above, below, left, right), the ⌂ home button sits at its top left, and X / Y / Z axis lines on the cube show the directions.
+
+## New in 1.0.21
 
 - **Full plate leaves out the last models by name:** import Upper 1–9 when only 8 fit and Upper 9 is the one parked beside the plate. Parked models are lined up in name order.
 - **Delete** button for resin profiles in the side panel, next to *+ New resin* and *Import…*.
