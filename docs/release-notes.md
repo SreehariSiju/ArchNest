@@ -8,7 +8,11 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.23
+## What's new in 1.0.24
+
+- **Simpler view cube arrows:** ▲ goes up one step and stops at the top, ▼ stops at the bottom, ◀ ▶ turn round the plate (front, right, back, left), and from the top or bottom ◀ ▶ drop to that side. Every click lands exactly on a face.
+
+## New in 1.0.23
 
 - **View cube arrows fixed:** every click lands exactly on a face, even quick clicks. From the top or bottom, the side triangles turn to that side of the plate, and pressing ▲ or ▼ again and again rolls all the way round (front, top, back, bottom).
 

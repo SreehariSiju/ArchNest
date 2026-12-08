@@ -1711,44 +1711,31 @@ function cubeClick(e) {
   camAnim = { from, to, t0: performance.now() };
   return true;
 }
-// Triangles around the cube, like a CAD view cube: each one brings the face on that side of the screen to the front.
-// The current view is first snapped to a face (a side when it is less than 60° up or down, else top / bottom),
-// so repeated clicks always land on exact faces: from the front, ▲ = top, ▲ again = back; from the top, ◀ = left side.
-// "Up" stays +Z for the orbit controls, so the top and bottom views keep a small hint of the side they came from (hint),
-// which sets which way the plate faces on screen.
+// Triangles around the cube: simple 90° steps between the six faces.
+// ▲ goes up one level (bottom, side, top) and stops at the top; ▼ goes down and stops at the bottom.
+// ◀ ▶ turn round the plate to the next side (front, right, back, left); from the top or bottom they drop to that side.
+// The current view is first snapped to the nearest face, so every click lands exactly on a face.
 const AX = (v) => { // round to the nearest axis direction
   const a = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)], i = a.indexOf(Math.max(...a));
   return new THREE.Vector3(i === 0 ? Math.sign(v.x) : 0, i === 1 ? Math.sign(v.y) : 0, i === 2 ? Math.sign(v.z) : 0);
 };
+const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // camera on the front, right, back, left
 function cubeStep(dir) {
   // a click during a turn starts from where that turn is heading, so quick clicks never land between faces
   const off = (camAnim && !camAnim.free ? camAnim.to : camera.position).clone().sub(controls.target), R = off.length();
-  const el =Math.asin(Math.max(-1, Math.min(1, off.z / R)));
-  const horiz = new THREE.Vector3(off.x, off.y, 0);
-  const hint = horiz.lengthSq() > 1e-12 ? AX(horiz) : new THREE.Vector3(0, -1, 0); // side the view faces from
-  const Z = new THREE.Vector3(0, 0, 1);
-  let view, up; // snapped view direction (camera side) and the world direction that points up on screen
-  if (el > Math.PI / 3) { view = Z.clone(); up = hint.clone().negate(); }
-  else if (el < -Math.PI / 3) { view = Z.clone().negate(); up = hint.clone(); }
-  else { view = hint.clone(); up = Z.clone(); }
-  const right = view.clone().negate().cross(up); // forward × up
-  let n = dir === 'up' ? up : dir === 'down' ? up.clone().negate() : dir === 'left' ? right.clone().negate() : right;
-  // top / bottom: keep the side we came from as the hint, so the turn reads as one smooth tumble
-  let nextHint = Math.abs(view.z) > 0.5 ? hint : view;
-  // ▲ ▲ ▲ ▲ rolls all the way round (front, top, back, bottom, front) instead of bouncing back to the top:
-  // after going over the top to a side, the next press in the same direction carries on to the bottom (and the same for ▼)
-  const vertical = dir === 'up' || dir === 'down';
-  if (vertical && lastStep && lastStep.dir === dir && Math.abs(lastStep.from.z) > 0.5 && Math.abs(view.z) < 0.5 && off.clone().normalize().dot(lastStep.to) > 0.999) {
-    n = lastStep.from.clone().negate();
-    const newUp = dir === 'up' ? view.clone().negate() : view.clone(); // what points up on screen at the far pole
-    nextHint = n.z > 0 ? newUp.clone().negate() : newUp;
-  }
-  const d = Math.abs(n.z) > 0.5 ? n.clone().addScaledVector(nextHint, 0.002) : n.clone();
-  const to = d.normalize();
-  lastStep = { dir, from: view.clone(), to: to.clone() };
+  const el = Math.asin(Math.max(-1, Math.min(1, off.z / R)));
+  let level = el > Math.PI / 3 ? 1 : el < -Math.PI / 3 ? -1 : 0; // top, side, bottom
+  // which side the view faces from (for top / bottom: the side whose edge sits at the bottom of the screen)
+  let side = 0, best = -Infinity;
+  SIDES.forEach(([x, y], i) => { const d = x * off.x + y * off.y; if (d > best) { best = d; side = i; } });
+  if (dir === 'up') level = Math.min(1, level + 1);
+  else if (dir === 'down') level = Math.max(-1, level - 1);
+  else { side = (side + (dir === 'left' ? 3 : 1)) % 4; level = 0; }
+  const [sx, sy] = SIDES[side];
+  // top / bottom keep a tiny lean towards the side, which sets which way the plate faces on screen
+  const to = level === 0 ? new THREE.Vector3(sx, sy, 0) : new THREE.Vector3(sx * 0.002, sy * 0.002, level).normalize();
   camAnim = { from: camera.position.clone(), to: controls.target.clone().add(to.multiplyScalar(R)), t0: performance.now() };
 }
-let lastStep = null;
 document.querySelectorAll('.camArrow').forEach((b) => (b.onclick = () => cubeStep(b.dataset.dir)));
 // ⌂ button: glide back to the home view
 $('btnHome').onclick = () => {
