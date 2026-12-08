@@ -1702,24 +1702,54 @@ function cubeClick(e) {
   const hit = rc.intersectObject(cube, false)[0];
   if (!hit) return true;
   const d = new THREE.Vector3(...CUBE_FACES[hit.face.materialIndex][1]);
-  if (Math.abs(d.z) > 0.5) d.y = -0.0015; // straight up/down: keep a hint of "front" so the view isn't upside down
+  if (Math.abs(d.z) > 0.5) { // straight up / down: keep a hint of the side we look from, so the plate doesn't spin
+    const h = camera.position.clone().sub(controls.target).setZ(0);
+    d.addScaledVector(h.lengthSq() > 1e-12 ? AX(h) : new THREE.Vector3(0, -1, 0), 0.002);
+  }
   const dist = camera.position.distanceTo(controls.target);
   const from = camera.position.clone(), to = controls.target.clone().add(d.normalize().multiplyScalar(dist));
   camAnim = { from, to, t0: performance.now() };
   return true;
 }
-// triangles around the cube: ◀ ▶ turn the view 90° about the vertical, ▲ ▼ tilt 90°, up to straight above or below
-document.querySelectorAll('.camArrow').forEach((b) => (b.onclick = () => {
-  const off = camera.position.clone().sub(controls.target), R = off.length();
-  let az = Math.atan2(off.y, off.x), el = Math.asin(Math.max(-1, Math.min(1, off.z / R)));
-  const q = Math.PI / 2, lim = q - 0.0015;
-  if (b.dataset.dir === 'left') az -= q;
-  if (b.dataset.dir === 'right') az += q;
-  if (b.dataset.dir === 'up') el = Math.min(lim, el + q);
-  if (b.dataset.dir === 'down') el = Math.max(-lim, el - q);
-  const to = new THREE.Vector3(R * Math.cos(el) * Math.cos(az), R * Math.cos(el) * Math.sin(az), R * Math.sin(el)).add(controls.target);
-  camAnim = { from: camera.position.clone(), to, t0: performance.now() };
-}));
+// Triangles around the cube, like a CAD view cube: each one brings the face on that side of the screen to the front.
+// The current view is first snapped to a face (a side when it is less than 60° up or down, else top / bottom),
+// so repeated clicks always land on exact faces: from the front, ▲ = top, ▲ again = back; from the top, ◀ = left side.
+// "Up" stays +Z for the orbit controls, so the top and bottom views keep a small hint of the side they came from (hint),
+// which sets which way the plate faces on screen.
+const AX = (v) => { // round to the nearest axis direction
+  const a = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)], i = a.indexOf(Math.max(...a));
+  return new THREE.Vector3(i === 0 ? Math.sign(v.x) : 0, i === 1 ? Math.sign(v.y) : 0, i === 2 ? Math.sign(v.z) : 0);
+};
+function cubeStep(dir) {
+  // a click during a turn starts from where that turn is heading, so quick clicks never land between faces
+  const off = (camAnim && !camAnim.free ? camAnim.to : camera.position).clone().sub(controls.target), R = off.length();
+  const el =Math.asin(Math.max(-1, Math.min(1, off.z / R)));
+  const horiz = new THREE.Vector3(off.x, off.y, 0);
+  const hint = horiz.lengthSq() > 1e-12 ? AX(horiz) : new THREE.Vector3(0, -1, 0); // side the view faces from
+  const Z = new THREE.Vector3(0, 0, 1);
+  let view, up; // snapped view direction (camera side) and the world direction that points up on screen
+  if (el > Math.PI / 3) { view = Z.clone(); up = hint.clone().negate(); }
+  else if (el < -Math.PI / 3) { view = Z.clone().negate(); up = hint.clone(); }
+  else { view = hint.clone(); up = Z.clone(); }
+  const right = view.clone().negate().cross(up); // forward × up
+  let n = dir === 'up' ? up : dir === 'down' ? up.clone().negate() : dir === 'left' ? right.clone().negate() : right;
+  // top / bottom: keep the side we came from as the hint, so the turn reads as one smooth tumble
+  let nextHint = Math.abs(view.z) > 0.5 ? hint : view;
+  // ▲ ▲ ▲ ▲ rolls all the way round (front, top, back, bottom, front) instead of bouncing back to the top:
+  // after going over the top to a side, the next press in the same direction carries on to the bottom (and the same for ▼)
+  const vertical = dir === 'up' || dir === 'down';
+  if (vertical && lastStep && lastStep.dir === dir && Math.abs(lastStep.from.z) > 0.5 && Math.abs(view.z) < 0.5 && off.clone().normalize().dot(lastStep.to) > 0.999) {
+    n = lastStep.from.clone().negate();
+    const newUp = dir === 'up' ? view.clone().negate() : view.clone(); // what points up on screen at the far pole
+    nextHint = n.z > 0 ? newUp.clone().negate() : newUp;
+  }
+  const d = Math.abs(n.z) > 0.5 ? n.clone().addScaledVector(nextHint, 0.002) : n.clone();
+  const to = d.normalize();
+  lastStep = { dir, from: view.clone(), to: to.clone() };
+  camAnim = { from: camera.position.clone(), to: controls.target.clone().add(to.multiplyScalar(R)), t0: performance.now() };
+}
+let lastStep = null;
+document.querySelectorAll('.camArrow').forEach((b) => (b.onclick = () => cubeStep(b.dataset.dir)));
 // ⌂ button: glide back to the home view
 $('btnHome').onclick = () => {
   const from = camera.position.clone().sub(controls.target);
@@ -1998,4 +2028,4 @@ initPrint({
 startFresh();
 
 // test hook
-window.__ta = { models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize };
+window.__ta = { models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize, frame: () => { stepCamAnim(); controls.update(); } };

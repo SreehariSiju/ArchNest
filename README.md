@@ -95,6 +95,9 @@ Please don't upload patient files or names. A screenshot or a photo of the print
 
 ## What's new
 
+**1.0.23**
+- **View cube arrows fixed:** every click lands exactly on a face, even quick clicks. From the top or bottom, the side triangles turn to that side of the plate, and pressing ▲ or ▼ again and again rolls all the way round (front, top, back, bottom).
+
 **1.0.22**
 - **View cube controls:** small triangles on each side of the cube turn the view 90° to the next face (above, below, left, right), the ⌂ home button sits at its top left, and X / Y / Z axis lines on the cube show the directions.
 
