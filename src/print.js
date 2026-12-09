@@ -71,8 +71,66 @@ const formKeys = () => FORM.flatMap(([, rows]) => rows.flatMap((f) => (Array.isA
 const START_PROFILES = [{ ...DEFAULT_RESIN }];
 let resins = JSON.parse(localStorage.getItem('ta.resins') || 'null') || structuredClone(START_PROFILES);
 let resinIdx = Math.min(+localStorage.getItem('ta.resinIdx') || 0, resins.length - 1);
-const saveResins = () => { localStorage.setItem('ta.resins', JSON.stringify(resins)); localStorage.setItem('ta.resinIdx', String(resinIdx)); };
-export const currentResin = () => ({ ...DEFAULT_RESIN, ...resins[resinIdx] });
+// Resin profiles belong to a printer, like in ChiTuBox: each resin has a "printer" key, the list shows only
+// the current printer's resins, and each printer remembers the resin last used on it (ta.resinByPrinter).
+let resinByPrinter = JSON.parse(localStorage.getItem('ta.resinByPrinter') || '{}');
+const saveResins = () => {
+  if (resins[resinIdx] && resins[resinIdx].printer) resinByPrinter[resins[resinIdx].printer] = resins[resinIdx].name;
+  localStorage.setItem('ta.resins', JSON.stringify(resins)); localStorage.setItem('ta.resinIdx', String(resinIdx));
+  localStorage.setItem('ta.resinByPrinter', JSON.stringify(resinByPrinter));
+};
+export const currentResin = () => { const { printer, ...r } = resins[resinIdx] || {}; return { ...DEFAULT_RESIN, ...r }; };
+const printerKey = () => (ctx && ctx.printerKey ? ctx.printerKey() : 'custom');
+const ownResins = (k = printerKey()) => resins.map((r, i) => [r, i]).filter(([r]) => r.printer === k);
+let lastPrinter = null;
+// make sure the selected resin belongs to the current printer. A printer with no resins yet gets a copy of
+// the resins of the printer used before it (a new printer made from the 16K starts with the 16K's resins).
+function fitResinToPrinter() {
+  const k = printerKey();
+  // first start with this version: the old shared list is split between the printers. A resin whose name
+  // names a printer model ("… 14K …") goes to the printers with that in their name; any other is copied to every printer.
+  if (resins.some((r) => !r.printer)) {
+    const picked = resins[resinIdx], keys = ctx && ctx.printerKeys ? ctx.printerKeys() : [k];
+    const pname = (key) => (ctx && ctx.printerName ? ctx.printerName(key) : key);
+    const out = [];
+    for (const r of resins) {
+      if (r.printer) { out.push(r); continue; }
+      const tag = (r.name.match(/\b\d+\s?K\b/i) || [])[0];
+      const norm = (x) => x.replace(/\s/g, '').toLowerCase();
+      const hits = tag ? keys.filter((key) => norm(pname(key)).includes(norm(tag))) : [];
+      for (const key of hits.length ? hits : keys) out.push({ ...structuredClone(r), printer: key });
+    }
+    resins = out;
+    const again = picked && resins.findIndex((r) => r.name === picked.name && r.printer === k);
+    resinIdx = again >= 0 ? again : -1;
+  }
+  if (!ownResins(k).length) {
+    const from = lastPrinter && lastPrinter !== k ? ownResins(lastPrinter).map(([r]) => r) : [];
+    for (const r of from.length ? from : [DEFAULT_RESIN]) resins.push({ ...structuredClone(r), printer: k });
+  }
+  if (!resins[resinIdx] || resins[resinIdx].printer !== k) {
+    const hit = ownResins(k).find(([r]) => r.name === resinByPrinter[k]);
+    resinIdx = (hit || ownResins(k)[0])[1];
+  }
+  lastPrinter = k;
+  saveResins();
+}
+// called by main.js when the printer is changed
+export function printerSwitched() {
+  const before = resinIdx;
+  fitResinToPrinter(); renderResinSelect();
+  if (resinIdx !== before) invalidate();
+}
+// a printer was deleted: its resins go with it
+export function dropPrinterResins(k) {
+  const keep = resins[resinIdx];
+  resins = resins.filter((r) => r.printer !== k);
+  resinIdx = Math.max(0, resins.indexOf(keep));
+  delete resinByPrinter[k];
+  saveResins();
+}
+// for restoring a saved build: the resin with that name on that printer
+export const resinIndexFor = (name, printer) => { const hit = resins.findIndex((r) => r.name === name && r.printer === printer); return hit >= 0 ? hit : resinIdx; };
 
 // Network printers found by "Find printers" / "Add by IP", remembered between sessions.
 // { name, ip, proto: 'sdcp'|'legacy', id, mb, resX, resY, formats: ['CTB', ...], model }
@@ -87,7 +145,7 @@ let slicing = false, cancel = false;
 function renderResinSelect() {
   const sel = $('resinSel');
   sel.innerHTML = '';
-  resins.forEach((r, i) => sel.add(new Option(r.name, String(i))));
+  for (const [r, i] of ownResins()) sel.add(new Option(r.name, String(i)));
   sel.value = String(resinIdx);
 }
 function openResinPage(source = '') {
@@ -163,7 +221,7 @@ export const getBuildState = () => ({ resinIdx, last, info: $('sliceInfo').inner
 export function setBuildState(st) {
   resinIdx = Math.min(st?.resinIdx ?? resinIdx, resins.length - 1);
   last = st?.last || null;
-  saveResins(); renderResinSelect();
+  fitResinToPrinter(); renderResinSelect();
   $('sliceInfo').innerHTML = st?.info || '';
   $('btnSaveCtb').disabled = $('btnSend').disabled = !last;
   updateSummary();
@@ -587,7 +645,8 @@ async function importFile(file) {
   for (const r of results) {
     const p = { ...DEFAULT_RESIN, ...r.profile };
     for (const k of Object.keys(DEFAULT_RESIN)) if (typeof DEFAULT_RESIN[k] === 'number' && !Number.isFinite(+p[k])) p[k] = DEFAULT_RESIN[k];
-    if (resins.some((x) => x.name === p.name)) p.name += ' (imported)';
+    p.printer = printerKey(); // imported into the current printer, like ChiTuBox
+    if (ownResins().some(([x]) => x.name === p.name)) p.name += ' (imported)';
     resins.push(p);
     resinIdx = resins.length - 1;
     let note = `Imported from ${file.name} (${r.source}). Check the values, then Save.`;
@@ -605,6 +664,7 @@ export function initPrint(c) {
   ctx = c;
   setTimeout(pollPrinters, 1500);
   syncSoundBtn();
+  fitResinToPrinter();
   // turning the sound on plays it once, so you hear what it sounds like
   $('btnFinishSound').onclick = () => { finishSound = !finishSound; localStorage.setItem('ta.finishSound', finishSound ? '1' : '0'); syncSoundBtn(); if (finishSound) playChime(); };
   renderResinSelect();
@@ -612,17 +672,17 @@ export function initPrint(c) {
   $('btnResin').onclick = () => openResinPage();
   // manual refresh of the right panel: re-reads the saved resin profiles too
   $('btnSumRefresh').onclick = () => {
-    try { const saved = JSON.parse(localStorage.getItem('ta.resins')); if (Array.isArray(saved) && saved.length) { resins = saved; resinIdx = Math.min(resinIdx, resins.length - 1); renderResinSelect(); } } catch {}
+    try { const saved = JSON.parse(localStorage.getItem('ta.resins')); if (Array.isArray(saved) && saved.length) { resins = saved; resinIdx = Math.min(resinIdx, resins.length - 1); fitResinToPrinter(); renderResinSelect(); } } catch {}
     if (last && JSON.stringify(currentResin()) !== JSON.stringify(last.resin || currentResin())) invalidate(); else updateSummary();
   };
-  $('btnResinSave').onclick = () => { resins[resinIdx] = readForm(); saveResins(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate(); };
+  $('btnResinSave').onclick = () => { resins[resinIdx] = { ...readForm(), printer: printerKey() }; saveResins(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate(); };
   $('btnResinNew').onclick = () => {
-    const v = readForm();
-    if (resins.some((r) => r.name === v.name)) v.name += ' (copy)';
+    const v = { ...readForm(), printer: printerKey() };
+    if (ownResins().some(([r]) => r.name === v.name)) v.name += ' (copy)';
     resins.push(v); resinIdx = resins.length - 1; saveResins(); renderResinSelect(); openResinPage('Saved as a new profile.'); invalidate();
   };
   $('btnResinAdd').onclick = () => {
-    resins.push({ ...structuredClone(DEFAULT_RESIN), name: `New resin ${resins.length + 1}` });
+    resins.push({ ...structuredClone(DEFAULT_RESIN), name: `New resin ${ownResins().length + 1}`, printer: printerKey() });
     resinIdx = resins.length - 1; saveResins(); renderResinSelect(); invalidate();
     openResinPage('New profile with default values. Rename it and set your resin\'s exposure and lift settings.');
     setTimeout(() => { $('rf_name').focus(); $('rf_name').select(); }, 50);
@@ -638,14 +698,14 @@ export function initPrint(c) {
   $('resinFile').onchange = async (e) => { const files = [...e.target.files]; e.target.value = ''; for (const f of files) await importFile(f); };
   // delete the selected resin profile (Delete in the side panel and in the Settings window)
   const deleteResin = async () => {
-    if (resins.length < 2) { showAlert('This is the only resin profile, so it cannot be deleted. Add another one first.'); return; }
+    if (ownResins().length < 2) { showAlert('This is the only resin profile for this printer, so it cannot be deleted. Add another one first.'); return; }
     if (!(await askConfirm('This resin profile is deleted for good.', { title: `Delete "${resins[resinIdx].name}"?`, ok: 'Delete', danger: true }))) return;
-    resins.splice(resinIdx, 1); resinIdx = Math.max(0, resinIdx - 1); saveResins(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate();
+    resins.splice(resinIdx, 1); resinIdx = -1; fitResinToPrinter(); renderResinSelect(); $('resinModal').classList.remove('show'); invalidate();
     ctx.changed && ctx.changed();
   };
   $('btnResinDel').onclick = deleteResin;
   $('btnResinDelSide').onclick = deleteResin;
-  $('btnResinReset').onclick = () => { const n = $('rf_name').value; resins[resinIdx] = { ...structuredClone(DEFAULT_RESIN), name: n }; openResinPage(); };
+  $('btnResinReset').onclick = () => { const n = $('rf_name').value; resins[resinIdx] = { ...structuredClone(DEFAULT_RESIN), name: n, printer: printerKey() }; openResinPage(); };
   document.querySelectorAll('.modal .close').forEach((b) => (b.onclick = () => b.closest('.modal').classList.remove('show')));
   $('btnSlice').onclick = () => slice();
   $('btnSliceSend').onclick = sliceAndSend;

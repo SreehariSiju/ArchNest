@@ -8,7 +8,12 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.26
+## What's new in 1.0.27
+
+- **Fill gaps under the base:** for a model whose base is uneven but too short to cut, *Fill gaps* (in the "Base is not flat" question, or *Cut* > *Fill selected / Fill all*) fills the space between the plate and the underside of the model, up to the height you set, so it sits flat and keeps its full height. Ctrl+Z removes it.
+- **Resin profiles per printer, like ChiTuBox:** each printer has its own resin list, and switching printer switches to that printer's resins. On first start your resins are split by name ("14K" ones go to the 14K, "16K" ones to the 16K); others are copied to every printer.
+
+## New in 1.0.26
 
 - **Slice & send:** next to *Slice* there is now a *Slice & send…* button. It slices the plate and opens *Send to printer* straight after, where you can send the file or send it and start the print. If the plate is already sliced, it opens the send window right away.
 

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { parseSTL, buildBinarySTL } from './stl.js';
-import { layFlat, flip, recenter, repairMesh, baseFlatness } from './geom.js';
+import { layFlat, flip, recenter, repairMesh, baseFlatness, baseFill } from './geom.js';
 import { cutBelow } from './cutmesh.js';
 import { plateName } from './naming.js';
 import { request, fire } from './client.js';
-import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice } from './print.js';
+import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice, printerSwitched, dropPrinterResins, resinIndexFor } from './print.js';
 import * as store from './store.js';
 import { askText, askConfirm, showAlert, openFeedback, askChoice, checkForUpdates, offerInstall } from './ask.js';
 import { readZip } from './zip.js';
@@ -38,7 +38,7 @@ const savePrinters = () => {
   localStorage.setItem('ta.hiddenPrinters', JSON.stringify([...hiddenPrinters]));
 };
 const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3, deadTool: 'spot', deadBrush: 2, deadErase: 3,
-  cutH: 1, hollowWall: 2, hollowMode: 'off', holeD: 3, ventD: 3, ventN: 2, ventBase: true,
+  cutH: 1, fillH: 2, hollowWall: 2, hollowMode: 'off', holeD: 3, ventD: 3, ventN: 2, ventBase: true,
   supTip: 0.4, supTipLen: 1.2, supSpacing: 2.5, supAngle: 45, supInternal: true,
   supPillar: 1.0, supFoot: 2.0, supLift: 5, supBrace: true, supBraceD: 0.8, supBraceH: 3,
   raftType: 'mini', raftT: 1.0, raftGap: 3, raftR: 3, supStruct: 'classic', treeDist: 4, tiltDeg: 20 };
@@ -656,7 +656,7 @@ async function checkBases(list) {
     const ans = await askCut(m, f, h);
     if (ans === null) continue;
     pushUndo();
-    setCut([m], ans);
+    if (ans.fill) await fillBase([m], ans.fill); else setCut([m], ans);
   }
 }
 function askCut(m, f, h) {
@@ -668,16 +668,18 @@ function askCut(m, f, h) {
       <div class="form" style="display:block;line-height:1.5">
         <p style="margin:0 0 8px"><b class="nm"></b>: only <b>${Math.round(f.touching * 100)}%</b> of the bottom rests on the plate.</p>
         <p style="margin:0 0 8px">Cutting the bottom off at <b>${h} mm</b> makes 95% of it flat. The model gets ${h} mm shorter.</p>
+        <p style="margin:0 0 8px">Too short to cut? <b>Fill gaps</b> keeps the full height and fills the space under the model (up to this height) so it sits flat.</p>
         ${tooMuch ? '<p class="warn" style="margin:0 0 8px">That is a lot to cut off. Check the model, or cut less and add supports.</p>' : ''}
         <label style="display:flex;align-items:center;gap:8px">Cut height <input type="number" step="0.1" min="0.1" style="width:80px"> mm</label>
       </div>
-      <footer><span style="flex:1"></span><button data-a="no">Leave as is</button><button data-a="ok" class="primary">Cut</button></footer></div>`;
+      <footer><span style="flex:1"></span><button data-a="no">Leave as is</button><button data-a="fill" title="Keep the full height: fill the gaps under the model up to this height so the base is flat">Fill gaps</button><button data-a="ok" class="primary">Cut</button></footer></div>`;
     d.querySelector('.nm').textContent = m.name;
     const inp = d.querySelector('input');
     inp.value = h;
     const done = (v) => { d.remove(); resolve(v); };
     const ok = () => { const v = parseFloat(inp.value); done(v > 0 ? Math.min(v, m.h - 0.5) : null); };
-    d.onclick = (e) => { const a = e.target.dataset?.a; if (a === 'ok') ok(); else if (a === 'no') done(null); };
+    const fill = () => { const v = parseFloat(inp.value); done(v > 0 ? { fill: v } : null); };
+    d.onclick = (e) => { const a = e.target.dataset?.a; if (a === 'ok') ok(); else if (a === 'fill') fill(); else if (a === 'no') done(null); };
     inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') done(null); };
     document.body.appendChild(d);
     setTimeout(() => d.querySelector('[data-a="ok"]').focus(), 0);
@@ -1068,7 +1070,9 @@ pSel.onchange = () => {
   for (const k of ['plateW', 'plateD', 'plateH', 'resX', 'resY']) $(k).value = S[{ plateW: 'w', plateD: 'd', plateH: 'h', resX: 'resX', resY: 'resY' }[k]];
   dead = JSON.parse(localStorage.getItem(deadKey()) || '[]'); deadUndo.length = 0;
   $('btnPrinterDel').disabled = S.printer === 'custom';
-  saveSettings(); buildPlate(); buildDead(); resetCamera(); scheduleValidate(); renderTabs();
+  saveSettings(); buildPlate(); buildDead(); resetCamera(); scheduleValidate();
+  printerSwitched(); // each printer has its own resin profiles
+  renderTabs();
 };
 // editing the size or resolution: a printer the user added keeps the new values,
 // a built-in printer switches to "Custom printer"
@@ -1094,7 +1098,8 @@ $('btnPrinterDel').onclick = async () => {
   if (k === 'custom') return;
   const name = PRINTERS[k].name;
   if (!(await askConfirm(`Delete "${name}" from the printer list? Its dead zones are deleted too.`, { title: 'Delete printer', ok: 'Delete', danger: true }))) return;
-  if (userPrinters[k]) delete userPrinters[k]; else hiddenPrinters.add(k);
+  // a printer you added goes for good, with its resins; a built-in one is only hidden (Restore brings it back with its resins)
+  if (userPrinters[k]) { delete userPrinters[k]; dropPrinterResins(k); } else hiddenPrinters.add(k);
   localStorage.removeItem(`ta.dead.${k}`);
   savePrinters(); rebuildPrinters();
   S.printer = Object.keys(PRINTERS)[0]; fillPrinterSelect(); pSel.onchange();
@@ -1172,6 +1177,36 @@ function setCut(list, h) {
 $('btnCutSel').onclick = () => { if (selected.size) pushUndo(); setCut([...selected], S.cutH); };
 $('btnCutAll').onclick = () => { pushUndo(); setCut(models.filter((m) => !m.off), S.cutH); };
 $('btnCutReset').onclick = () => { pushUndo(); setCut(selected.size ? [...selected] : [...models], 0); };
+// ---- fill gaps under the base (for models too short to cut) ----
+// Adds a solid under the model that fills every gap between the plate and the model's underside up to
+// `limit` mm, so the base rests flat without losing height. The fill becomes part of the model (Undo removes it).
+bindNum('fillH', 'fillH');
+async function fillBase(list, limit) {
+  if (!list.length) { showAlert('No models to fill. Select models, or use "Fill all".'); return; }
+  let done = 0;
+  for (const m of list) {
+    const f = baseFill(m.pos, limit);
+    if (!f) continue;
+    const pos = new Float32Array(m.pos.length + f.tris.length);
+    pos.set(m.pos); pos.set(f.tris, m.pos.length);
+    m.pos = pos; // new array: the undo history keeps the old one
+    m.mesh.geometry.dispose();
+    m.mesh.geometry = makeGeo(m.pos);
+    Object.assign(m, meshStats(m.pos));
+    store.putGeom(m.uid, m.name, m.pos);
+    m.ready = false;
+    const copy = m.pos.slice();
+    m.whenReady = request({ type: 'footprint', id: m.id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; renderList(); });
+    await m.whenReady;
+    done++;
+  }
+  note = done ? `Filled the gaps under ${done} model${done === 1 ? '' : 's'}: the base now sits flat on the plate.` : `No gaps up to ${limit} mm under ${list.length === 1 ? 'this model' : 'these models'}. Try a larger height.`;
+  updateStatus();
+  scheduleValidate();
+  invalidate();
+}
+$('btnFillSel').onclick = () => { if (!selected.size) { showAlert('Select the models to fill first, or use "Fill all".'); return; } pushUndo(); fillBase([...selected], S.fillH); };
+$('btnFillAll').onclick = () => { pushUndo(); fillBase(models.filter((m) => !m.off), S.fillH); };
 
 // ---- supports ----
 const rebuildAllSupports = () => {
@@ -1975,9 +2010,8 @@ async function restoreBuilds() {
   const order = JSON.parse(localStorage.getItem('ta.buildOrder') || '[]');
   const recs = (await store.getBuilds().catch(() => [])).filter((r) => r && r.id);
   recs.sort((a, b) => (order.indexOf(a.id) + 1 || 1e9) - (order.indexOf(b.id) + 1 || 1e9));
-  const resinList = [...$('resinSel').options].map((o) => o.text);
   for (const r of recs) {
-    const b = { id: r.id, name: r.name, hollow: r.hollow || 'off', models: [], expo: r.expo, print: { resinIdx: Math.max(0, resinList.indexOf(r.resinName)) } };
+    const b = { id: r.id, name: r.name, hollow: r.hollow || 'off', models: [], expo: r.expo, print: { resinIdx: resinIndexFor(r.resinName, r.printer) } };
     for (const k of PRINTER_KEYS) b[k] = r[k];
     for (const mr of r.models || []) {
       const g = await store.getGeom(mr.uid).catch(() => null);
@@ -1999,6 +2033,9 @@ $('btnNewTab').onclick = newBuild;
 
 initPrint({
   addPrinter,
+  printerKey: () => S.printer,
+  printerKeys: () => Object.keys(PRINTERS),
+  printerName: (k) => (PRINTERS[k] || {}).name || k,
   renderer, scene, camera,
   machine: () => ({ name: PRINTERS[S.printer].name, w: S.w, d: S.d, h: S.h || 235, resX: Math.round(S.resX), resY: Math.round(S.resY) }),
   meshes: () => exportable().flatMap((m) => (m.supMesh ? [m.mesh, m.supMesh] : [m.mesh])),

@@ -356,3 +356,70 @@ export function baseFlatness(pos, cell = 0.5) {
   const cutH = Math.ceil((zs[Math.min(zs.length - 1, Math.floor(zs.length * 0.95))] + 0.05) * 10) / 10;
   return { flat: touching >= 0.85, touching, cutH, height: zMax - zMin };
 }
+
+// Base fill: for a model whose bottom is uneven but too short to cut, build a solid that fills the gap
+// between the plate (z = 0, the model's lowest point) and the model's underside wherever that gap is no
+// higher than `limit` mm. Returned as extra triangles (a closed, outward-facing shell) to add to the model:
+// it overlaps the model by `overlap` mm, and the slicer and other slicers join overlapping shells.
+// Higher gaps (the open space inside an arch, an undercut) are left alone.
+export function baseFill(pos, limit, cell = 0.25, overlap = 0.15) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, zMin = Infinity;
+  for (let i = 0; i < pos.length; i += 3) {
+    x0 = Math.min(x0, pos[i]); x1 = Math.max(x1, pos[i]); y0 = Math.min(y0, pos[i + 1]); y1 = Math.max(y1, pos[i + 1]); zMin = Math.min(zMin, pos[i + 2]);
+  }
+  const W = Math.max(1, Math.ceil((x1 - x0) / cell) + 1), H = Math.max(1, Math.ceil((y1 - y0) / cell) + 1);
+  // lowest surface above each cell centre (only triangles that reach down into the fill zone matter)
+  const lo = new Float32Array(W * H).fill(Infinity);
+  for (let i = 0; i < pos.length; i += 9) {
+    const ax = pos[i], ay = pos[i + 1], az = pos[i + 2] - zMin, bx = pos[i + 3], by = pos[i + 4], bz = pos[i + 5] - zMin, cx = pos[i + 6], cy = pos[i + 7], cz = pos[i + 8] - zMin;
+    if (Math.min(az, bz, cz) > limit) continue;
+    const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+    if (Math.abs(det) < 1e-12) continue;
+    const i0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - x0) / cell - 0.5)), i1 = Math.min(W - 1, Math.floor((Math.max(ax, bx, cx) - x0) / cell - 0.5));
+    const j0 = Math.max(0, Math.ceil((Math.min(ay, by, cy) - y0) / cell - 0.5)), j1 = Math.min(H - 1, Math.floor((Math.max(ay, by, cy) - y0) / cell - 0.5));
+    for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+      const px = x0 + (k + 0.5) * cell, py = y0 + (j + 0.5) * cell;
+      const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / det, l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / det, l3 = 1 - l1 - l2;
+      if (l1 < 0 || l2 < 0 || l3 < 0) continue;
+      const z = l1 * az + l2 * bz + l3 * cz, q = j * W + k;
+      if (z < lo[q]) lo[q] = z;
+    }
+  }
+  // column height per cell: 0 = no fill
+  const h = new Float32Array(W * H);
+  let n = 0, filledArea = 0;
+  for (let q = 0; q < W * H; q++) if (lo[q] > 0.05 && lo[q] <= limit) { h[q] = lo[q] + overlap; n++; filledArea += cell * cell; }
+  if (!n) return null;
+  const tri = [];
+  const X = (k) => x0 + k * cell, Y = (j) => y0 + j * cell; // cell k spans X(k)..X(k+1)
+  const z0 = zMin;
+  const quad = (a, b, c, d) => tri.push(...a, ...b, ...c, ...a, ...c, ...d); // a-b-c-d counter-clockwise seen from outside
+  const at = (k, j) => (k < 0 || j < 0 || k >= W || j >= H ? 0 : h[j * W + k]);
+  for (let j = 0; j < H; j++) for (let k = 0; k < W; k++) {
+    const t = h[j * W + k];
+    if (t) {
+      const zt = z0 + t, xa = X(k), xb = X(k + 1), ya = Y(j), yb = Y(j + 1);
+      quad([xa, ya, zt], [xb, ya, zt], [xb, yb, zt], [xa, yb, zt]); // top, facing up
+      quad([xa, ya, z0], [xa, yb, z0], [xb, yb, z0], [xb, ya, z0]); // bottom, facing down
+    }
+    // walls on the cell's +X and +Y edges, facing the lower side
+    for (const [dk, dj] of [[1, 0], [0, 1]]) {
+      const u = at(k + dk, j + dj);
+      if (t === u) continue;
+      const lo2 = z0 + Math.min(t, u), hi2 = z0 + Math.max(t, u);
+      if (dk) { // edge x = X(k+1), from Y(j) to Y(j+1)
+        const x = X(k + 1), ya = Y(j), yb = Y(j + 1);
+        if (t > u) quad([x, ya, lo2], [x, yb, lo2], [x, yb, hi2], [x, ya, hi2]); // faces +X
+        else quad([x, yb, lo2], [x, ya, lo2], [x, ya, hi2], [x, yb, hi2]); // faces -X
+      } else { // edge y = Y(j+1), from X(k) to X(k+1)
+        const y = Y(j + 1), xa = X(k), xb = X(k + 1);
+        if (t > u) quad([xb, y, lo2], [xa, y, lo2], [xa, y, hi2], [xb, y, hi2]); // faces +Y
+        else quad([xa, y, lo2], [xb, y, lo2], [xb, y, hi2], [xa, y, hi2]); // faces -Y
+      }
+    }
+  }
+  // the -X and -Y edges of the grid border (cells in column 0 / row 0)
+  for (let j = 0; j < H; j++) { const t = h[j * W]; if (t) { const x = X(0), ya = Y(j), yb = Y(j + 1); quad([x, yb, z0], [x, ya, z0], [x, ya, z0 + t], [x, yb, z0 + t]); } }
+  for (let k = 0; k < W; k++) { const t = h[k]; if (t) { const y = Y(0), xa = X(k), xb = X(k + 1); quad([xa, y, z0], [xb, y, z0], [xb, y, z0 + t], [xa, y, z0 + t]); } }
+  return { tris: new Float32Array(tri), area: filledArea };
+}
