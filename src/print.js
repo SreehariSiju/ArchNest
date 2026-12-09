@@ -214,7 +214,7 @@ export function updateSummary() {
 export const runSlice = () => slice();
 async function slice() {
   if (ctx.expo && ctx.expo()) return generateExpo(ctx.expo());
-  if (slicing) { cancel = true; return; }
+  if (slicing) { cancel = true; return false; }
   const meshes = ctx.meshes();
   if (!meshes.length) { showAlert('Nothing on the plate to slice.'); return; }
   if (ctx.hasBad() && !(await askConfirm('Some models are red (overlapping, over the plate edge or on a dead zone).', { title: 'Slice anyway?', ok: 'Slice' }))) return;
@@ -223,7 +223,9 @@ async function slice() {
   if (tall > m.h && !(await askConfirm(`The tallest model is ${tall.toFixed(1)} mm but the printer's build height is ${m.h} mm.`, { title: 'Too tall for this printer', ok: 'Slice anyway' }))) return;
   const r = currentResin();
   slicing = true; cancel = false;
+  let ok = false;
   $('btnSlice').textContent = 'Cancel slicing';
+  $('btnSliceSend').disabled = true;
   $('btnSaveCtb').disabled = $('btnSend').disabled = true;
   const t0 = performance.now();
   try {
@@ -268,13 +270,21 @@ async function slice() {
     if (JSON.stringify(currentResin()) !== JSON.stringify(r)) invalidate();
     updateSummary();
     ctx.sliced && ctx.sliced();
+    ok = true;
   } catch (e) {
     $('sliceInfo').textContent = e.message === 'cancelled' ? 'Slicing cancelled.' : 'Slicing failed: ' + e.message;
     if (e.message !== 'cancelled') console.error(e);
   } finally {
     slicing = false;
     $('btnSlice').textContent = 'Slice';
+    $('btnSliceSend').disabled = false;
   }
+  return ok;
+}
+// "Slice & send…": slice (unless this plate is already sliced), then open the Send to printer window
+async function sliceAndSend() {
+  if (slicing) return;
+  if (last || (await slice())) openSend();
 }
 
 // The encrypted CTB (what ChituBox writes, and what Phrozen and other newer printers need) is
@@ -637,7 +647,8 @@ export function initPrint(c) {
   $('btnResinDelSide').onclick = deleteResin;
   $('btnResinReset').onclick = () => { const n = $('rf_name').value; resins[resinIdx] = { ...structuredClone(DEFAULT_RESIN), name: n }; openResinPage(); };
   document.querySelectorAll('.modal .close').forEach((b) => (b.onclick = () => b.closest('.modal').classList.remove('show')));
-  $('btnSlice').onclick = slice;
+  $('btnSlice').onclick = () => slice();
+  $('btnSliceSend').onclick = sliceAndSend;
   $('btnSaveCtb').onclick = saveCtb;
   $('btnSend').onclick = openSend;
   $('btnDiscover').onclick = discoverPrinters;
@@ -690,11 +701,12 @@ async function makeExpo() {
 }
 // build the exposure test file for the current (exposure test) tab
 async function generateExpo(params) {
-  if (slicing) return;
+  if (slicing) return false;
+  let ok = false;
   const m = ctx.machine(), r = currentResin(), { test } = params;
   const ts = [...params.times].sort((x, y) => x - y), range = `${ts[0]}–${ts[ts.length - 1]} s`;
   slicing = true;
-  $('btnSlice').disabled = true; $('btnSaveCtb').disabled = $('btnSend').disabled = true;
+  $('btnSlice').disabled = $('btnSliceSend').disabled = true; $('btnSaveCtb').disabled = $('btnSend').disabled = true;
   try {
     const res = await buildExposureTest({ machine: m, resin: r, times: params.times, test, height: params.height, dead: ctx.dead(), layerSeconds },
       (i, n) => { $('sliceInfo').textContent = `Building exposure test: layer ${i} / ${n}…`; });
@@ -705,9 +717,11 @@ async function generateExpo(params) {
       `<span class="dim">Needs a printer that follows per-layer settings (ChiTu boards with CTB v4/v5 do). If every cell looks the same, your printer ignores them.</span>`;
     $('btnSaveCtb').disabled = $('btnSend').disabled = false;
     updateSummary();
+    ok = true;
   } catch (e) { $('sliceInfo').innerHTML = `<span class="warn">Exposure test failed: ${e.message}</span>`; console.error(e); }
   slicing = false;
-  $('btnSlice').disabled = false;
+  $('btnSlice').disabled = $('btnSliceSend').disabled = false;
+  return ok;
 }
 function initExposure() {
   $('btnExpo').onclick = openExpo;

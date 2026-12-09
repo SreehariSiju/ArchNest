@@ -2,6 +2,9 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.26
+- **Slice & send:** next to *Slice* there is now a *Slice & send…* button. It slices the plate and opens *Send to printer* straight after, where you can send the file or send it and start the print. If the plate is already sliced, it opens the send window right away.
+
 ## 1.0.25
 - **Updates inside the app:** ArchNest checks for a new version quietly in the background and downloads it. A small green arrow appears next to *Feedback* when it is ready; click it and choose *Restart and update*, and ArchNest updates itself and opens again, with your builds, settings, resins and dead zones kept. Nothing pops up by itself. (Portable and Linux copies: the arrow opens the download page.)
 

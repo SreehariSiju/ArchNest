@@ -146,6 +146,7 @@ button.danger { color: #e07272; }
 .kv .big { font-size: 14px; font-weight: 600; color: var(--strong); }
 .kv .sep { grid-column: 1 / -1; border-top: 1px solid var(--line); margin: 3px 0; }
 .actions .btns { margin-top: 6px; }
+.actions .sliceRow { margin-top: 8px; }
 .form select { background: var(--bg); color: var(--text2); border: 1px solid var(--line2); border-radius: 4px; padding: 4px 6px; font: inherit; }
 #view { min-width: 320px; }
 @media (max-width: 1200px) { #side { width: 250px; } #info { width: 240px; } }
