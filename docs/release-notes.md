@@ -8,7 +8,11 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.27
+## What's new in 1.0.28
+
+- **Dead zone check print:** in *LCD dead*, *Make check print* makes a thin sheet (thickness you choose) where the whole screen lights up except the dead zones you marked. The printed sheet has gaps where the zones are, so you can check they sit on the real damaged spots. Save it or send it like any other file.
+
+## New in 1.0.27
 
 - **Fill gaps under the base:** for a model whose base is uneven but too short to cut, *Fill gaps* (in the "Base is not flat" question, or *Cut* > *Fill selected / Fill all*) fills the space between the plate and the underside of the model, up to the height you set, so it sits flat and keeps its full height. Ctrl+Z removes it.
 - **Resin profiles per printer, like ChiTuBox:** each printer has its own resin list, and switching printer switches to that printer's resins. On first start your resins are split by name ("14K" ones go to the 14K, "16K" ones to the 16K); others are copied to every printer.

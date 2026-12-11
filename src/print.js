@@ -759,6 +759,34 @@ async function makeExpo() {
   ctx.newExpoBuild(params);
   await generateExpo(params);
 }
+// Dead-zone check print (Dead zones panel): the whole LCD lights except the marked zones, so the printed
+// sheet shows whether the zones sit on the real damaged spots. It becomes this tab's file (Save / Send).
+export async function makeDeadTest(thickness) {
+  if (slicing) return false;
+  const dead = ctx.dead();
+  if (!dead.length) { showAlert('Mark the dead zones first, then make the check print.'); return false; }
+  const m = ctx.machine(), r = currentResin();
+  slicing = true;
+  $('btnSlice').disabled = $('btnSliceSend').disabled = true; $('btnSaveCtb').disabled = $('btnSend').disabled = true;
+  $('sliceInfo').textContent = 'Making the dead zone check print…';
+  await new Promise((res) => setTimeout(res, 30));
+  let ok = false;
+  try {
+    const { buildDeadTest } = await import('./deadtest.js');
+    const res = buildDeadTest({ machine: m, resin: r, dead, thickness, layerSeconds });
+    const safe = m.name.replace(/[^\w.-]+/g, '_').slice(0, 40);
+    last = { blob: res.blob, ctb: res.params, name: `dead_zone_check_${safe}.ctb`, resX: m.resX, resY: m.resY, resin: structuredClone(r),
+      stats: { printTime: res.printTime, volumeMl: res.volumeMl, grams: res.grams, layers: res.layers, heightMm: res.heightMm, models: `dead zone check (${dead.length} zone${dead.length === 1 ? '' : 's'})` } };
+    $('sliceInfo').innerHTML = `✅ Dead zone check ready: a ${res.heightMm.toFixed(2)} mm sheet over the whole screen, with gaps where your ${dead.length} dead zone${dead.length === 1 ? ' is' : 's are'}. Use <b>Save .ctb</b> or <b>Send to printer…</b>.<br>` +
+      `<span class="dim">Uses ${r.name}. Slice again to print your models.</span>`;
+    $('btnSaveCtb').disabled = $('btnSend').disabled = false;
+    updateSummary();
+    ok = true;
+  } catch (e) { $('sliceInfo').innerHTML = `<span class="warn">Dead zone check failed: ${e.message}</span>`; console.error(e); }
+  slicing = false;
+  $('btnSlice').disabled = $('btnSliceSend').disabled = false;
+  return ok;
+}
 // build the exposure test file for the current (exposure test) tab
 async function generateExpo(params) {
   if (slicing) return false;

@@ -110,6 +110,9 @@
         <button id="btnDeadUndo" title="Undo the last change (Ctrl+Z)">↶ Undo</button>
         <button id="btnDeadClear" class="ghost">Clear all</button>
       </div>
+      <div class="note-sm" style="margin-top:12px"><b>Check print:</b> a thin sheet where the whole screen lights up except your dead zones. The printed sheet has gaps where the zones are, so you can see if they match the damaged spots.</div>
+      <div class="frow"><span>Sheet thickness</span><span><input id="deadTestT" type="number" step="0.1" min="0.1" max="3" /> mm</span></div>
+      <button id="btnDeadTest" class="wide" title="Make a print file that lights the whole screen except the dead zones">Make check print</button>
       <ul id="deadList"></ul>
       <div class="note-sm">Mark spots where the LCD is damaged. Arrange keeps models off them, and models on one turn red. While marking, right-drag pans and the wheel zooms.</div>
       </div>

@@ -5,7 +5,7 @@ import { layFlat, flip, recenter, repairMesh, baseFlatness, baseFill } from './g
 import { cutBelow } from './cutmesh.js';
 import { plateName } from './naming.js';
 import { request, fire } from './client.js';
-import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice, printerSwitched, dropPrinterResins, resinIndexFor } from './print.js';
+import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice, printerSwitched, dropPrinterResins, resinIndexFor, makeDeadTest } from './print.js';
 import * as store from './store.js';
 import { askText, askConfirm, showAlert, openFeedback, askChoice, checkForUpdates, offerInstall } from './ask.js';
 import { readZip } from './zip.js';
@@ -38,7 +38,7 @@ const savePrinters = () => {
   localStorage.setItem('ta.hiddenPrinters', JSON.stringify([...hiddenPrinters]));
 };
 const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3, deadTool: 'spot', deadBrush: 2, deadErase: 3,
-  cutH: 1, fillH: 2, hollowWall: 2, hollowMode: 'off', holeD: 3, ventD: 3, ventN: 2, ventBase: true,
+  cutH: 1, fillH: 2, deadTestT: 0.5, hollowWall: 2, hollowMode: 'off', holeD: 3, ventD: 3, ventN: 2, ventBase: true,
   supTip: 0.4, supTipLen: 1.2, supSpacing: 2.5, supAngle: 45, supInternal: true,
   supPillar: 1.0, supFoot: 2.0, supLift: 5, supBrace: true, supBraceD: 0.8, supBraceH: 3,
   raftType: 'mini', raftT: 1.0, raftGap: 3, raftR: 3, supStruct: 'classic', treeDist: 4, tiltDeg: 20 };
@@ -1181,6 +1181,8 @@ $('btnCutReset').onclick = () => { pushUndo(); setCut(selected.size ? [...select
 // Adds a solid under the model that fills every gap between the plate and the model's underside up to
 // `limit` mm, so the base rests flat without losing height. The fill becomes part of the model (Undo removes it).
 bindNum('fillH', 'fillH');
+bindNum('deadTestT', 'deadTestT');
+$('btnDeadTest').onclick = () => { if (deadMode) toggleDead(); makeDeadTest(Math.max(0.1, Math.min(3, S.deadTestT || 0.5))); };
 async function fillBase(list, limit) {
   if (!list.length) { showAlert('No models to fill. Select models, or use "Fill all".'); return; }
   let done = 0;
