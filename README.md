@@ -95,6 +95,9 @@ Please don't upload patient files or names. A screenshot or a photo of the print
 
 ## What's new
 
+**1.0.29**
+- **Outer Boundary Offset:** new resin setting (*Accuracy* group) that moves the outside edge of every layer: a + value makes parts bigger, − smaller, to correct prints that come out too big or too small. Holes inside a layer keep their size. Set per resin profile, 0 = off.
+
 **1.0.28**
 - **Dead zone check print:** in *LCD dead*, *Make check print* makes a thin sheet (thickness you choose) where the whole screen lights up except the dead zones you marked. The printed sheet has gaps where the zones are, so you can check they sit on the real damaged spots. Save it or send it like any other file.
 

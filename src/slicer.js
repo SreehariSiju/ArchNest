@@ -8,6 +8,7 @@
 // and for `wall` mm around it. The cavity grid is applied on the GPU while packing.
 import * as THREE from 'three';
 import { RleEncoder } from './ctb.js';
+import { offsetOuter } from './offset.js';
 
 // yield to the UI without setTimeout: timers are throttled to 1/s when the window is hidden or
 // minimised, which would make slicing crawl
@@ -119,9 +120,14 @@ export async function sliceModels(renderer, meshes, cfg, onProgress, isCancelled
     bounds.union(new THREE.Box3().setFromBufferAttribute(m.geometry.attributes.position).applyMatrix4(m.matrixWorld));
   }
   const maxZ = Math.max(0, bounds.max.z);
-  // pixel window covering the models (+2 px margin), clamped to the LCD
-  const c0 = Math.max(0, Math.floor((bounds.min.x + bedX / 2) / px) - 2), c1 = Math.min(resX, Math.ceil((bounds.max.x + bedX / 2) / px) + 2);
-  const r0 = Math.max(0, Math.floor((bedY / 2 - bounds.max.y) / py) - 2), r1 = Math.min(resY, Math.ceil((bedY / 2 - bounds.min.y) / py) + 2);
+  // outer boundary offset (resin setting) in pixels: + grows the outside of each layer, - shrinks it
+  const offMm = Math.max(-2, Math.min(2, +cfg.outerOffset || 0));
+  const kx = Math.round(offMm / px), ky = Math.round(offMm / py);
+  const offset = kx !== 0 || ky !== 0;
+  const mx = 2 + Math.max(0, kx), my = 2 + Math.max(0, ky);
+  // pixel window covering the models (+2 px margin, more when growing), clamped to the LCD
+  const c0 = Math.max(0, Math.floor((bounds.min.x + bedX / 2) / px) - mx), c1 = Math.min(resX, Math.ceil((bounds.max.x + bedX / 2) / px) + mx);
+  const r0 = Math.max(0, Math.floor((bedY / 2 - bounds.max.y) / py) - my), r1 = Math.min(resY, Math.ceil((bedY / 2 - bounds.min.y) / py) + my);
   const winW = Math.max(0, c1 - c0), winH = Math.max(0, r1 - r0);
 
   const maxSize = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), gl.getParameter(gl.MAX_TEXTURE_SIZE), 8192);
@@ -323,6 +329,7 @@ export async function sliceModels(renderer, meshes, cfg, onProgress, isCancelled
       const nHole = holeScene ? holeLayer((L + 0.5) * layerHeight) : 0;
       const enc = new RleEncoder(1 << 14);
       enc.push(0, r0 * resX); // rows above the models
+      const runs = offset ? [] : null; // with an outer offset: lit runs per window row, encoded once the layer is complete
       for (let ty = 0; ty < tilesY && winW; ty++) {
         const rr = ty * tileH, th = Math.min(tileH, winH - rr);
         if (th <= 0) break;
@@ -342,6 +349,31 @@ export async function sliceModels(renderer, meshes, cfg, onProgress, isCancelled
           renderer.setViewport(0, 0, packW, th);
           renderer.render(packScene, quadCam);
           renderer.readRenderTargetPixels(prt, 0, 0, packW, th, bufs[tx]);
+        }
+        if (runs) { // collect the lit runs of this band, back to front
+          for (let r = 0; r < th; r++) {
+            const glRow = th - 1 - r, row = [];
+            for (let tx = 0; tx < tilesX; tx++) {
+              const cc = tx * tileW, tw = Math.min(tileW, winW - cc);
+              const w = words[tx], base = glRow * packW, nW = Math.ceil(tw / 32);
+              for (let k = 0; k < nW; k++) {
+                const v = w[base + k];
+                if (v === 0) continue;
+                const bits = Math.min(32, tw - k * 32);
+                let b = 0;
+                while (b < bits) {
+                  if (!((v >>> b) & 1)) { b++; continue; }
+                  let e = b + 1;
+                  while (e < bits && ((v >>> e) & 1)) e++;
+                  const a = cc + k * 32 + b, z = cc + k * 32 + e;
+                  if (row.length && row[row.length - 1] === a) row[row.length - 1] = z; else row.push(a, z);
+                  b = e;
+                }
+              }
+            }
+            runs.push(row);
+          }
+          continue;
         }
         // encode rows of this band, back to front
         for (let r = 0; r < th; r++) {
@@ -367,6 +399,15 @@ export async function sliceModels(renderer, meshes, cfg, onProgress, isCancelled
               }
             }
           }
+          if (rightPad) enc.push(0, rightPad);
+        }
+      }
+      if (runs) {
+        for (const row of offsetOuter(runs, winW, kx, ky)) {
+          let x = 0;
+          if (c0) enc.push(0, c0);
+          for (let i = 0; i < row.length; i += 2) { if (row[i] > x) enc.push(0, row[i] - x); enc.push(0x7f, row[i + 1] - row[i]); x = row[i + 1]; }
+          if (x < winW) enc.push(0, winW - x);
           if (rightPad) enc.push(0, rightPad);
         }
       }

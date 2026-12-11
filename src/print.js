@@ -20,11 +20,12 @@ const DEFAULT_RESIN = {
   pwm: 255, bottomPwm: 255,
   bLiftH1: 8, bLiftS1: 80, bLiftH2: 3, bLiftS2: 120, bRetS1: 160, bRetH2: 2, bRetS2: 90,
   nLiftH1: 6, nLiftS1: 130, nLiftH2: 2, nLiftS2: 180, nRetS1: 160, nRetH2: 2, nRetS2: 120,
+  outerOffset: 0,
   density: 1.1, pricePerKg: 0,
 };
 
 // Named and grouped like ChiTuBox's resin settings, so they read the same.
-// Rows: [key, label, unit, step, min, max]; a pair: { pair: [key1, key2], label, unit, step, min, max }
+// Rows: [key, label, unit, step, min, max, tooltip?]; a pair: { pair: [key1, key2], label, unit, step, min, max }
 // (shown "first + second", as ChiTuBox does); { calc: (v) => text, label, unit } is a read-only value; '-' is a gap.
 // Retract distance: ChiTuBox shows the first part greyed out (it is the lift height minus the second part).
 const FORM = [
@@ -58,6 +59,9 @@ const FORM = [
   ['Light', [
     ['pwm', 'Light PWM', '0–255', 1, 1, 255],
     ['bottomPwm', 'Bottom Light PWM', '0–255', 1, 1, 255],
+  ]],
+  ['Accuracy', [
+    ['outerOffset', 'Outer Boundary Offset', 'mm', 0.01, -1, 1, 'Moves the outside edge of every layer: + makes parts bigger, − smaller (to correct a print that comes out too big or too small). Holes inside a layer are not changed. 0 = off.'],
   ]],
   ['Resin', [
     ['density', 'Density', 'g/ml', 0.01, 0.5, 3],
@@ -155,7 +159,7 @@ function openResinPage(source = '') {
   const num = (k, step, min, max) => `<input type="number" id="rf_${k}" step="${step}" min="${min}" max="${max}" value="${r[k]}">`;
   const row = (f, i) => {
     if (f === '-') return '<i class="gap"></i>';
-    if (Array.isArray(f)) { const [k, label, unit, step, min, max] = f; return `<label><span>${label}</span><span class="inp">${num(k, step, min, max)}<em>${unit}</em></span></label>`; }
+    if (Array.isArray(f)) { const [k, label, unit, step, min, max, tip] = f; return `<label${tip ? ` title="${tip}"` : ''}><span>${label}</span><span class="inp">${num(k, step, min, max)}<em>${unit}</em></span></label>`; }
     if (f.calc) return `<label><span>${f.label}</span><span class="inp"><input type="text" id="rf_calc${i}" disabled><em>${f.unit}</em></span></label>`;
     const part = (k, j) => (typeof k === 'string' ? num(k, f.step, f.min, f.max) : `<input type="text" id="rf_ro${i}_${j}" disabled>`);
     return `<label><span>${f.label}</span><span class="inp pair">${part(f.pair[0], 0)}<b>+</b>${part(f.pair[1], 1)}<em>${f.unit}</em></span></label>`;
@@ -287,7 +291,7 @@ async function slice() {
   $('btnSaveCtb').disabled = $('btnSend').disabled = true;
   const t0 = performance.now();
   try {
-    const res = await sliceModels(ctx.renderer, meshes, { resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d, layerHeight: r.layerHeight, hollow: ctx.hollow ? ctx.hollow() : null, holes: ctx.holes ? ctx.holes() : [] },
+    const res = await sliceModels(ctx.renderer, meshes, { resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d, layerHeight: r.layerHeight, outerOffset: r.outerOffset, hollow: ctx.hollow ? ctx.hollow() : null, holes: ctx.holes ? ctx.holes() : [] },
       (i, n) => { $('sliceInfo').textContent = `Slicing layer ${i} / ${n}…`; }, () => cancel);
     const B = r.bottomCount, T = r.transitionCount;
     const bottom = { liftH1: r.bLiftH1, liftS1: r.bLiftS1, liftH2: r.bLiftH2, liftS2: r.bLiftS2, retS1: r.bRetS1, retH2: r.bRetH2, retS2: r.bRetS2 };
