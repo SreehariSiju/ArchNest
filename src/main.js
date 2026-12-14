@@ -16,26 +16,42 @@ import { deadDist, deadLabel } from './deadzones.js';
 import { columnMap, hollowInfo, autoHoles, probeHole, fitBaseHole, edgeAlong, holeGeometry } from './holes.js';
 
 // ---------------- settings ----------------
-const BUILTIN_PRINTERS = {
-  revo16k: { name: 'Phrozen Sonic Mighty Revo 16K', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230 },
-  revo14k: { name: 'Phrozen Sonic Mighty Revo 14K', w: 223.78, d: 126.98, h: 235, resX: 13320, resY: 5120 },
-};
-// printers the user added (+ New printer) or that came from importing other slicers' files
+// Known printers, offered when adding a printer. A new install has no printers in its list:
+// the user adds the ones they own (pick one of these, or enter the size of any other).
+const PRINTER_PRESETS = [
+  { name: 'Phrozen Sonic Mighty Revo 16K', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230 },
+  { name: 'Phrozen Sonic Mighty Revo 14K', w: 223.78, d: 126.98, h: 235, resX: 13320, resY: 5120 },
+];
+// first start on this PC (nothing saved yet): ask for the user's printer
+const firstRun = !localStorage.getItem('ta.settings');
+// the user's printers (+ New printer, or read from imported files)
 const userPrinters = JSON.parse(localStorage.getItem('ta.userPrinters') || '{}');
-// built-in printers the user deleted from the list
-const hiddenPrinters = new Set(JSON.parse(localStorage.getItem('ta.hiddenPrinters') || '[]'));
+// Up to 1.0.31 the two Phrozen printers were built in. An existing install keeps the ones it still
+// showed, now as its own printers (same keys, so their resins, dead zones and builds stay with them).
+if (!localStorage.getItem('ta.printersOwn')) {
+  if (!firstRun) {
+    const hidden = new Set(JSON.parse(localStorage.getItem('ta.hiddenPrinters') || '[]'));
+    const kept = {};
+    if (!hidden.has('revo16k')) kept.revo16k = { ...PRINTER_PRESETS[0], user: true };
+    if (!hidden.has('revo14k')) kept.revo14k = { ...PRINTER_PRESETS[1], user: true };
+    const rest = { ...userPrinters };
+    for (const k of Object.keys(userPrinters)) delete userPrinters[k];
+    Object.assign(userPrinters, kept, rest);
+    localStorage.setItem('ta.userPrinters', JSON.stringify(userPrinters));
+  }
+  localStorage.removeItem('ta.hiddenPrinters');
+  localStorage.setItem('ta.printersOwn', '1');
+}
 const PRINTERS = {};
-// list order: built-in printers, the user's printers, then "Custom printer"
+// list order: the user's printers, then "Custom printer"
 function rebuildPrinters() {
   for (const k of Object.keys(PRINTERS)) delete PRINTERS[k];
-  for (const [k, p] of Object.entries(BUILTIN_PRINTERS)) if (!hiddenPrinters.has(k)) PRINTERS[k] = p;
   Object.assign(PRINTERS, userPrinters);
   PRINTERS.custom = { name: 'Custom printer', w: 200, d: 120, h: 200, resX: 15120, resY: 6230 };
 }
 rebuildPrinters();
 const savePrinters = () => {
   localStorage.setItem('ta.userPrinters', JSON.stringify(userPrinters));
-  localStorage.setItem('ta.hiddenPrinters', JSON.stringify([...hiddenPrinters]));
   window.archnest?.flush?.(); // in the app: write it to disk now, so a deleted printer stays deleted
 };
 const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3, deadTool: 'spot', deadBrush: 2, deadErase: 3,
@@ -1062,7 +1078,6 @@ function fillPrinterSelect() {
   for (const [k, p] of Object.entries(PRINTERS)) pSel.add(new Option(p.name, k));
   pSel.value = S.printer;
   $('btnPrinterDel').disabled = S.printer === 'custom';
-  $('btnPrinterRestore').hidden = !hiddenPrinters.size;
 }
 fillPrinterSelect();
 pSel.onchange = () => {
@@ -1075,38 +1090,68 @@ pSel.onchange = () => {
   printerSwitched(); // each printer has its own resin profiles
   renderTabs();
 };
-// editing the size or resolution: a printer the user added keeps the new values,
-// a built-in printer switches to "Custom printer"
+// editing the size or resolution: the selected printer keeps the new values
+// (on "Custom printer" they are just used for now)
 const plateChanged = () => {
   const up = userPrinters[S.printer];
   if (up) { Object.assign(up, { w: S.w, d: S.d, h: S.h, resX: S.resX, resY: S.resY }); savePrinters(); }
   else { S.printer = 'custom'; pSel.value = 'custom'; $('btnPrinterDel').disabled = true; }
   saveSettings(); buildPlate(); buildDead(); scheduleValidate(); renderTabs();
 };
-$('btnPrinterAdd').onclick = async () => {
-  const base = PRINTERS[S.printer];
-  const name = (await askText('Name of the new printer', S.printer === 'custom' ? 'My printer' : `${base.name} (copy)`))?.trim();
-  if (!name) return;
-  if (Object.values(PRINTERS).some((p) => p.name.toLowerCase() === name.toLowerCase())) { await showAlert(`There is already a printer called "${name}".`); return; }
+// "Add printer" dialog: pick a known printer or "Other", and a name. Resolves { name, preset } or null.
+function askPrinter(title, intro) {
+  return new Promise((resolve) => {
+    const d = document.createElement('div');
+    d.className = 'modal show';
+    d.innerHTML = `<div class="dialog" style="max-width:460px"><header><h3></h3></header>
+      <div class="form" style="display:block;line-height:1.5">
+        ${intro ? `<p style="margin:0 0 10px">${intro}</p>` : ''}
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">Printer <select style="width:270px"></select></label>
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px">Name in the list <input type="text" style="width:270px"></label>
+        <p class="dim" style="margin:10px 0 0;font-size:12px">For another printer, pick <i>Other</i> and enter its resolution and build size below the list afterwards.</p>
+      </div>
+      <footer><span style="flex:1"></span><button data-a="no">Cancel</button><button data-a="ok" class="primary">Add printer</button></footer></div>`;
+    d.querySelector('h3').textContent = title;
+    const sel = d.querySelector('select'), inp = d.querySelector('input');
+    PRINTER_PRESETS.forEach((p, i) => sel.add(new Option(p.name, String(i))));
+    sel.add(new Option('Other (enter its size yourself)', 'other'));
+    let typed = false;
+    const fillName = () => { if (!typed) inp.value = sel.value === 'other' ? 'My printer' : PRINTER_PRESETS[+sel.value].name; };
+    sel.onchange = fillName; inp.oninput = () => { typed = true; };
+    fillName();
+    const done = (v) => { d.remove(); resolve(v); };
+    const ok = () => { const name = inp.value.trim(); if (name) done({ name, preset: sel.value === 'other' ? null : PRINTER_PRESETS[+sel.value] }); };
+    d.onclick = (e) => { const a = e.target.dataset?.a; if (a === 'ok') ok(); else if (a === 'no') done(null); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') done(null); };
+    document.body.appendChild(d);
+    setTimeout(() => sel.focus(), 0);
+  });
+}
+async function addPrinterDialog(first) {
+  const ans = await askPrinter(first ? 'Welcome to ArchNest: add your printer' : 'Add a printer',
+    first ? 'Pick the printer you print on. You can add more later with <b>+ New printer</b>, and delete any you don\'t use.' : '');
+  if (!ans) return;
+  const { name, preset } = ans;
+  if (Object.values(PRINTERS).some((p) => p.name.toLowerCase() === name.toLowerCase())) { await showAlert(`There is already a printer called "${name}".`); return addPrinterDialog(first); }
   const key = 'user_' + Date.now().toString(36);
-  userPrinters[key] = { name, w: S.w, d: S.d, h: S.h || 235, resX: S.resX, resY: S.resY, user: true };
+  const v = preset || { w: S.w, d: S.d, h: S.h || 235, resX: S.resX, resY: S.resY };
+  userPrinters[key] = { name, w: v.w, d: v.d, h: v.h || 235, resX: v.resX, resY: v.resY, user: true };
   savePrinters(); rebuildPrinters();
   S.printer = key; fillPrinterSelect(); pSel.onchange();
-  await showAlert(`"${name}" is added, with the size and resolution shown now. Change Res X / Res Y, Width, Depth and Height below to match the printer; it keeps what you enter.`, { title: 'New printer' });
-};
+  if (!preset) await showAlert(`"${name}" is added. Set its Res X / Res Y, Width, Depth and Height below the printer list to match the printer; it keeps what you enter.`, { title: 'New printer' });
+}
+$('btnPrinterAdd').onclick = () => addPrinterDialog(false);
+if (firstRun && !Object.keys(userPrinters).length) setTimeout(() => addPrinterDialog(true), 600);
 $('btnPrinterDel').onclick = async () => {
   const k = S.printer;
   if (k === 'custom') return;
   const name = PRINTERS[k].name;
   if (!(await askConfirm(`Delete "${name}" from the printer list? Its dead zones are deleted too.`, { title: 'Delete printer', ok: 'Delete', danger: true }))) return;
-  // a printer you added goes for good, with its resins; a built-in one is only hidden (Restore brings it back with its resins)
-  if (userPrinters[k]) { delete userPrinters[k]; dropPrinterResins(k); } else hiddenPrinters.add(k);
+  // the printer goes for good, with its resins
+  delete userPrinters[k]; dropPrinterResins(k);
   localStorage.removeItem(`ta.dead.${k}`);
   savePrinters(); rebuildPrinters();
   S.printer = Object.keys(PRINTERS)[0]; fillPrinterSelect(); pSel.onchange();
-};
-$('btnPrinterRestore').onclick = () => {
-  hiddenPrinters.clear(); savePrinters(); rebuildPrinters(); fillPrinterSelect(); renderTabs();
 };
 bindNum('plateW', 'w', plateChanged);
 bindNum('plateD', 'd', plateChanged);

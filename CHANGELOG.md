@@ -2,6 +2,9 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.32
+- **Your printers only:** a new install starts with no printers and asks for yours: pick a known printer (Phrozen Sonic Mighty Revo 14K / 16K) or *Other* and enter its size. *+ New printer* uses the same window. There are no built-in printers any more (and no *Restore built-in*): every printer in the list is yours and *Delete* removes it for good. Existing installs keep the printers they show now, with their resins, dead zones and builds.
+
 ## 1.0.31
 - **Deleted printers stay deleted:** the printer list (and all settings) is now written to disk straight away and when the app closes, so a printer you delete no longer comes back after a restart.
 - **Buy me a coffee:** ArchNest is free; if you'd like to support it, the yellow cup next to *Feedback* opens https://buymeacoffee.com/sreeharisiju.

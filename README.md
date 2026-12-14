@@ -99,6 +99,9 @@ ArchNest is free. If it saves you time and you'd like to support it, you can [bu
 
 ## What's new
 
+**1.0.32**
+- **Your printers only:** a new install starts with no printers and asks for yours: pick a known printer (Phrozen Sonic Mighty Revo 14K / 16K) or *Other* and enter its size. *+ New printer* uses the same window. There are no built-in printers any more (and no *Restore built-in*): every printer in the list is yours and *Delete* removes it for good. Existing installs keep the printers they show now, with their resins, dead zones and builds.
+
 **1.0.31**
 - **Deleted printers stay deleted:** the printer list (and all settings) is now written to disk straight away and when the app closes, so a printer you delete no longer comes back after a restart.
 - **Buy me a coffee:** ArchNest is free; if you'd like to support it, the yellow cup next to *Feedback* opens https://buymeacoffee.com/sreeharisiju.
@@ -147,7 +150,7 @@ ArchNest is free. If it saves you time and you'd like to support it, you can [bu
 - Clearer message when a printer refuses the connection for a short while after starting a print, instead of `ECONNREFUSED`.
 
 **1.0.18**
-- **Add and delete printers:** *+ New printer* under the printer list adds a printer by name; set its resolution and build size below and it keeps them. *Delete* removes the selected printer (built-in ones too; *Restore built-in* brings them back).
+- **Your printers only:** a new install starts with no printers and asks for yours. *+ New printer* adds one: pick a known printer (Phrozen Sonic Mighty Revo 14K / 16K) or *Other* and enter its resolution and build size. *Delete* removes a printer for good.
 
 **1.0.17**
 - **Export STL gives a solid, flat base:** models are cut where ArchNest cuts them and the base is closed, so ChiTuBox, PreForm and other slicers show the same model ArchNest prints (before, the part below the plate was still in the file and showed red or as slivers on the first layer). The STL file is named after the models, like the sliced file.
@@ -244,7 +247,7 @@ The left panel holds everything about *how* you print.
 
 **Printer**
 - Built-in profiles for the **Phrozen Sonic Mighty Revo 16K** and **14K**, plus a **Custom printer** with your own resolution and build size.
-- **+ New printer** adds your own printer by name; set its resolution and build size and it keeps them. **Delete** removes the selected printer (**Restore built-in** brings the Phrozen profiles back).
+- **+ New printer** adds a printer: pick a known one (Phrozen Sonic Mighty Revo 14K / 16K) or *Other* and set its resolution and build size; it keeps them. **Delete** removes the selected printer for good. A new install starts with no printers and asks for yours.
 - Importing a print file or profile from another printer adds that printer to the list automatically.
 - Shows the LCD resolution, build volume and pixel size.
 
