@@ -23,6 +23,8 @@ body.light .warn { color: #b26a00; }
 #btnUpdIcon { float: right; margin-right: 6px; padding: 2px 6px; line-height: 0; color: #fff; background: #2e9e5b; border-color: #2e9e5b; }
 #btnUpdIcon:hover { background: #37b26a; }
 #btnUpdIcon[hidden] { display: none; }
+#lnkCoffee { float: right; margin-right: 6px; padding: 2px 6px; line-height: 0; color: #1b1c1f; background: #ffdd00; border: 1px solid #ffdd00; border-radius: 5px; }
+#lnkCoffee:hover { background: #ffe74d; }
 .fbDlg .askMsg p { margin: 0 0 10px; }
 .fbDlg .fbOpt { display: block; width: 100%; text-align: left; margin: 0 0 8px; padding: 9px 12px; }
 .fbDlg .fbOpt b { display: block; color: var(--strong); font-size: 13px; }

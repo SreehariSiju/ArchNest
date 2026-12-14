@@ -1,6 +1,6 @@
 // ArchNest desktop app: runs the local helper (printer network) inside the app
 // and shows the UI in its own window.
-import { app, BrowserWindow, shell, Menu, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, shell, Menu, dialog, ipcMain, session } from 'electron';
 import fs from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -65,8 +65,13 @@ ipcMain.handle('update-download', async (e, version) => {
   readyUpdate = { version, file };
   return true;
 });
+// Chromium writes localStorage to disk a while after it changes; a quick quit (or the installer
+// closing the app) could lose the last change, e.g. a deleted printer coming back. Write it now.
+const flushStorage = () => { try { session.defaultSession.flushStorageData(); } catch {} };
+ipcMain.handle('flush-storage', () => { flushStorage(); return true; });
 ipcMain.handle('update-install', () => {
   if (!readyUpdate) throw new Error('no update downloaded');
+  flushStorage();
   // /S = silent, --updated = keep shortcuts and settings, --force-run = open ArchNest again when done
   spawn(readyUpdate.file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
   setTimeout(() => app.quit(), 200);
@@ -100,6 +105,7 @@ async function start() {
     webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false, preload: path.join(DIR, 'preload.cjs') },
   });
   win.maximize();
+  win.on('close', flushStorage);
   // links open in the normal browser, not inside the app
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`http://localhost:${PORT}`)) { e.preventDefault(); shell.openExternal(url); } });
@@ -112,4 +118,5 @@ async function start() {
 
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.on('window-all-closed', () => app.quit());
+app.on('before-quit', flushStorage);
 app.whenReady().then(start);

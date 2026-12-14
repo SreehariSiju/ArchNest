@@ -36,6 +36,7 @@ rebuildPrinters();
 const savePrinters = () => {
   localStorage.setItem('ta.userPrinters', JSON.stringify(userPrinters));
   localStorage.setItem('ta.hiddenPrinters', JSON.stringify([...hiddenPrinters]));
+  window.archnest?.flush?.(); // in the app: write it to disk now, so a deleted printer stays deleted
 };
 const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3, deadTool: 'spot', deadBrush: 2, deadErase: 3,
   cutH: 1, fillH: 2, deadTestT: 0.5, hollowWall: 2, hollowMode: 'off', holeD: 3, ventD: 3, ventN: 2, ventBase: true,

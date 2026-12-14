@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('archnest', {
     if (!p) return Promise.reject(new Error('no path'));
     return ipcRenderer.invoke('read-dropped', p);
   },
+  // write saved settings to disk now (see electron/main.mjs)
+  flush: () => ipcRenderer.invoke('flush-storage'),
   // updates inside the app (see electron/main.mjs)
   update: {
     info: () => ipcRenderer.invoke('update-info'),
