@@ -8,7 +8,11 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.29
+## What's new in 1.0.30
+
+- **Flat base check fixed:** only the bottom layer decides if a model sits flat. A model whose bottom touches the plate fully, or as an arc or ring across the model (an arch whose teeth lean out over the base), is left alone: no cut or fill is offered, and *Fill gaps* skips it. *Fill gaps* now only fills under surfaces that face down, so it no longer builds columns under the steep sides of the teeth.
+
+## New in 1.0.29
 
 - **Outer Boundary Offset:** new resin setting (*Accuracy* group) that moves the outside edge of every layer: a + value makes parts bigger, − smaller, to correct prints that come out too big or too small. Holes inside a layer keep their size. Set per resin profile, 0 = off.
 

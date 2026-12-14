@@ -1185,8 +1185,10 @@ bindNum('deadTestT', 'deadTestT');
 $('btnDeadTest').onclick = () => { if (deadMode) toggleDead(); makeDeadTest(Math.max(0.1, Math.min(3, S.deadTestT || 0.5))); };
 async function fillBase(list, limit) {
   if (!list.length) { showAlert('No models to fill. Select models, or use "Fill all".'); return; }
-  let done = 0;
+  let done = 0, flat = 0;
   for (const m of list) {
+    // the bottom layer already sits flat (fully, or as an arc/ring base): leave it as it is
+    if (baseFlatness(m.pos).flat) { flat++; continue; }
     const f = baseFill(m.pos, limit);
     if (!f) continue;
     const pos = new Float32Array(m.pos.length + f.tris.length);
@@ -1202,7 +1204,9 @@ async function fillBase(list, limit) {
     await m.whenReady;
     done++;
   }
-  note = done ? `Filled the gaps under ${done} model${done === 1 ? '' : 's'}: the base now sits flat on the plate.` : `No gaps up to ${limit} mm under ${list.length === 1 ? 'this model' : 'these models'}. Try a larger height.`;
+  const flatNote = flat ? ` ${flat} model${flat === 1 ? '' : 's'} already sit${flat === 1 ? 's' : ''} flat: left as ${flat === 1 ? 'it is' : 'they are'}.` : '';
+  note = (done ? `Filled the gaps under ${done} model${done === 1 ? '' : 's'}: the base now sits flat on the plate.` : flat === list.length ? '' : `No gaps up to ${limit} mm under ${list.length - flat === 1 ? 'this model' : 'these models'}. Try a larger height.`) + flatNote;
+  note = note.trim();
   updateStatus();
   scheduleValidate();
   invalidate();

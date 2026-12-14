@@ -324,6 +324,8 @@ function earClip(loop, P) {
 // Lowest point of the model under each cell (cell mm) of its footprint. Model must sit on z = 0.
 // Returns { flat, touching, cutH, height }:
 //   touching = share of the footprint resting on the plate (within 0.15 mm)
+//   flat     = only the bottom layer decides: most of the footprint touches, or the part that touches
+//              is a real base (an arc or ring spanning the model, e.g. an arch whose teeth lean out over it)
 //   cutH     = lowest cut height that makes at least 95 % of the footprint flat
 export function baseFlatness(pos, cell = 0.5) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, zMax = -Infinity, zMin = Infinity;
@@ -354,7 +356,17 @@ export function baseFlatness(pos, cell = 0.5) {
   if (!zs.length) return { flat: true, touching: 1, cutH: 0, height: zMax - zMin };
   const touching = zs.filter((z) => z <= 0.15).length / zs.length;
   const cutH = Math.ceil((zs[Math.min(zs.length - 1, Math.floor(zs.length * 0.95))] + 0.05) * 10) / 10;
-  return { flat: touching >= 0.85, touching, cutH, height: zMax - zMin };
+  // how far the touching cells spread across the footprint, in X and in Y
+  let fx0 = W, fx1 = -1, fy0 = H, fy1 = -1, tx0 = W, tx1 = -1, ty0 = H, ty1 = -1;
+  for (let j = 0; j < H; j++) for (let k = 0; k < W; k++) {
+    const z = lo[j * W + k];
+    if (z === Infinity) continue;
+    fx0 = Math.min(fx0, k); fx1 = Math.max(fx1, k); fy0 = Math.min(fy0, j); fy1 = Math.max(fy1, j);
+    if (z - zMin <= 0.15) { tx0 = Math.min(tx0, k); tx1 = Math.max(tx1, k); ty0 = Math.min(ty0, j); ty1 = Math.max(ty1, j); }
+  }
+  const spread = tx1 < 0 ? 0 : Math.min((tx1 - tx0 + 1) / (fx1 - fx0 + 1), (ty1 - ty0 + 1) / (fy1 - fy0 + 1));
+  const flat = touching >= 0.85 || (touching >= 0.2 && spread >= 0.7);
+  return { flat, touching, spread, cutH, height: zMax - zMin };
 }
 
 // Base fill: for a model whose bottom is uneven but too short to cut, build a solid that fills the gap
@@ -373,6 +385,10 @@ export function baseFill(pos, limit, cell = 0.25, overlap = 0.15) {
   for (let i = 0; i < pos.length; i += 9) {
     const ax = pos[i], ay = pos[i + 1], az = pos[i + 2] - zMin, bx = pos[i + 3], by = pos[i + 4], bz = pos[i + 5] - zMin, cx = pos[i + 6], cy = pos[i + 7], cz = pos[i + 8] - zMin;
     if (Math.min(az, bz, cz) > limit) continue;
+    // only the underside counts: faces turned down (within 60°), not the steep sides of teeth leaning out
+    const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
+    const nz = ux * vy - uy * vx, nl = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, nz);
+    if (!(nz < -0.5 * nl)) continue;
     const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
     if (Math.abs(det) < 1e-12) continue;
     const i0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - x0) / cell - 0.5)), i1 = Math.min(W - 1, Math.floor((Math.max(ax, bx, cx) - x0) / cell - 0.5));
