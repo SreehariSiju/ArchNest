@@ -19,24 +19,27 @@ export function askText(title, value = '') {
 
 // In-app replacements for window.confirm / window.alert, styled like the rest of the app.
 // askConfirm resolves true (OK) or false (Cancel, Esc, click outside). Enter = OK.
-// opts: { title, ok, cancel, danger }
+// opts: { title, ok, cancel, danger, check }
 export function askConfirm(message, opts = {}) {
   return new Promise((resolve) => {
     const m = document.createElement('div');
     m.className = 'modal show';
     m.innerHTML = `<div class="dialog askDlg"><header><h3></h3></header>
       <div class="form askMsg"></div>
+      ${opts.check ? '<label class="check" style="margin:0 16px 4px"><input type="checkbox" class="askChk"> <span></span></label>' : ''}
       <footer><span style="flex:1"></span>${opts.alert ? '' : '<button data-a="no"></button>'}<button data-a="ok" class="primary"></button></footer></div>`;
     const h = m.querySelector('h3');
     if (opts.title) h.textContent = opts.title; else h.parentElement.remove();
     m.querySelector('.askMsg').textContent = message;
+    if (opts.check) m.querySelector('.askChk + span').textContent = opts.check;
     const ok = m.querySelector('[data-a="ok"]');
     ok.textContent = opts.ok || 'OK';
     if (opts.danger) ok.classList.add('danger');
     const no = m.querySelector('[data-a="no"]');
     if (no) no.textContent = opts.cancel || 'Cancel';
     const prevFocus = document.activeElement;
-    const done = (v) => { m.remove(); document.removeEventListener('keydown', key, true); if (prevFocus && prevFocus.focus) prevFocus.focus(); resolve(v); };
+    // with opts.check: OK resolves 'checked' when the box is ticked (still truthy)
+    const done = (v) => { if (v && opts.check && m.querySelector('.askChk').checked) v = 'checked'; m.remove(); document.removeEventListener('keydown', key, true); if (prevFocus && prevFocus.focus) prevFocus.focus(); resolve(v); };
     const key = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
       else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); }

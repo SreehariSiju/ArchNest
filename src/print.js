@@ -87,6 +87,27 @@ export const currentResin = () => { const { printer, ...r } = resins[resinIdx] |
 const printerKey = () => (ctx && ctx.printerKey ? ctx.printerKey() : 'custom');
 const ownResins = (k = printerKey()) => resins.map((r, i) => [r, i]).filter(([r]) => r.printer === k);
 let lastPrinter = null;
+const printerRes = (k) => (ctx && ctx.printerRes ? ctx.printerRes(k) : '');
+// a "14K" / "16K" tag in a name
+const kTag = (s) => ((String(s).match(/(\d+)\s?K\b/i) || [])[1] || '');
+// A resin named for one printer model ("… 14K …") that sits on a printer named for another ("… 16K …") is
+// moved to a printer with that model in its name (or dropped there if that printer has it already).
+function sortByResolution() {
+  if (!ctx || !ctx.printerKeys) return;
+  const keys = ctx.printerKeys().filter((k) => k !== 'custom');
+  const keep = resins[resinIdx];
+  let changed = false;
+  resins = resins.filter((r) => {
+    const t = kTag(r.name), pt = kTag(ctx.printerName(r.printer));
+    if (!t || !pt || t === pt) return true;
+    const to = keys.find((k) => kTag(ctx.printerName(k)) === t);
+    if (!to) return true;
+    changed = true;
+    if (resins.some((x) => x !== r && x.printer === to && x.name === r.name)) return false;
+    r.printer = to; return true;
+  });
+  if (changed) { const i = resins.indexOf(keep); resinIdx = i >= 0 ? i : 0; }
+}
 // make sure the selected resin belongs to the current printer. A printer with no resins yet gets a copy of
 // the resins of the printer used before it (a new printer made from the 16K starts with the 16K's resins).
 function fitResinToPrinter() {
@@ -108,8 +129,12 @@ function fitResinToPrinter() {
     const again = picked && resins.findIndex((r) => r.name === picked.name && r.printer === k);
     resinIdx = again >= 0 ? again : -1;
   }
+  sortByResolution();
   if (!ownResins(k).length) {
-    const from = lastPrinter && lastPrinter !== k ? ownResins(lastPrinter).map(([r]) => r) : [];
+    // a printer with no resins yet: copy the resins of another printer with the same LCD resolution
+    // (resin settings depend on the screen), else start from the default profile
+    const res = printerRes(k), seen = new Set(), from = [];
+    if (res) for (const r of resins) if (r.printer !== k && r.printer !== 'custom' && printerRes(r.printer) === res && !seen.has(r.name)) { seen.add(r.name); from.push(r); }
     for (const r of from.length ? from : [DEFAULT_RESIN]) resins.push({ ...structuredClone(r), printer: k });
   }
   if (!resins[resinIdx] || resins[resinIdx].printer !== k) {
@@ -323,7 +348,7 @@ async function slice() {
     // named after the models, e.g. "Angel L(0-5)" (see naming.js)
     const name = (ctx.names ? plateName(ctx.names(), d) : `plate_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}_${nModels}pcs`) + '.ctb';
     const h = Math.floor(printTime / 3600), mi = Math.round((printTime % 3600) / 60);
-    last = { blob, ctb: ctbParams, name, resX: m.resX, resY: m.resY, resin: structuredClone(r),
+    last = { blob, ctb: ctbParams, name, resX: m.resX, resY: m.resY, resin: structuredClone(r), plate: ctx.plateRef ? ctx.plateRef() : null,
       preview: { rles: res.layers.map((L) => L.rle), win: res.win, layerHeight: r.layerHeight, resX: m.resX, resY: m.resY, bedX: m.w, bedY: m.d },
       stats: { printTime, volumeMl: res.volumeMl, grams, layers: layers.length, heightMm: layers.length * r.layerHeight, models: nModels } };
     $('sliceInfo').innerHTML = `✅ Sliced in ${((performance.now() - t0) / 1000).toFixed(0)} s (${h} h ${mi} min print)${res.holes ? `, ${res.holes} drain hole(s)` : ''}${res.vents ? `, ${res.vents} vent hole(s)` : ''}. <span class="dim">${m.name} · ${r.name}</span>`;
@@ -347,6 +372,34 @@ async function slice() {
 async function sliceAndSend() {
   if (slicing) return;
   if (last || (await slice())) openSend();
+}
+
+// Slice & print: slice, then upload to this printer's network printer and start the print, no dialog.
+// The network printer is the one last used with this printer profile, else the one online with the
+// same LCD resolution. Without one (or with several and none used before) the Send window opens.
+const netFor = JSON.parse(localStorage.getItem('ta.netFor') || '{}'); // printer profile key -> mainboard id / ip
+const netId = (p) => p.mb || p.ip;
+function rememberNet(p) { netFor[printerKey()] = netId(p); localStorage.setItem('ta.netFor', JSON.stringify(netFor)); }
+async function sliceAndPrint() {
+  if (slicing) return;
+  if (!last && !(await slice())) return;
+  $('sendStart').checked = true;
+  if (!(await checkHelper())) { openSend(); return; }
+  try { (await (await fetch('/api/discover')).json()).forEach(mergePrinter); saveNet(); } catch {}
+  const fits = (p) => !p.resX || (p.resX === last.resX && p.resY === last.resY);
+  let p = netPrinters.find((x) => netId(x) === netFor[printerKey()] && fits(x));
+  if (!p) {
+    const same = netPrinters.filter((x) => x.online && x.resX === last.resX && x.resY === last.resY);
+    if (same.length === 1) p = same[0];
+  }
+  if (!p) { openSend(); return; }
+  if (localStorage.getItem('ta.printNoAsk') !== '1') {
+    const ok = await askConfirm(`"${last.name}" is uploaded to ${p.name} (${p.ip}) and the print starts right away.\n\nMake sure the vat has resin and the build plate is clean.`,
+      { title: 'Start printing now?', ok: 'Print', check: "Don't ask again" });
+    if (!ok) return;
+    if (ok === 'checked') localStorage.setItem('ta.printNoAsk', '1');
+  }
+  await sendTo(p, { name: last.name, start: true, log: (t) => { $('sliceInfo').textContent = t; } });
 }
 
 // The encrypted CTB (what ChituBox writes, and what Phrozen and other newer printers need) is
@@ -574,19 +627,25 @@ let lastSent = null; // { ip, name, start, at }: warns before the same file goes
 async function doSend() {
   const p = netPrinters[+$('sendPrinter').value];
   if (!p || !last) return;
+  const start = $('sendStart').checked;
+  if (lastSent && lastSent.ip === p.ip && lastSent.name === last.name && Date.now() - lastSent.at < 30 * 60000) {
+    const mins = Math.max(1, Math.round((Date.now() - lastSent.at) / 60000));
+    if (!(await askConfirm(`"${last.name}" was already sent to ${p.name} ${mins} min ago${lastSent.start ? ' and the print was started' : ''}.\n\nSend it again?`, { title: 'Already sent', ok: 'Send again' }))) return;
+  }
+  if (start && !(await askConfirm(`"${last.name}" is uploaded to ${p.name} and the print starts right away.\n\nMake sure the vat has resin and the build plate is clean.`, { title: 'Start printing now?', ok: 'Upload and start' }))) return;
+  $('btnDoSend').disabled = true;
+  await sendTo(p, { name: $('sendName').value.trim() || last.name, start, log: (t) => { $('sendLog').textContent = t; }, bar: true });
+  $('btnDoSend').disabled = false;
+}
+// upload `last` to network printer p (and start it). Marks the plate as printed only when the printer said it got it.
+async function sendTo(p, { name: nm, start, log, bar }) {
+  const sent = last;
   if (p.resX && (p.resX !== last.resX || p.resY !== last.resY)) { showAlert(`This file was sliced for ${last.resX}×${last.resY} but ${p.name} is ${p.resX}×${p.resY}. Pick the matching printer in the Printer box and slice again.`); return; }
   let fmt = sendFormat(p);
   if (fmt === 'ctbenc' && !last.ctb) fmt = 'ctb';
   if (fmt !== 'ctb' && fmt !== 'ctbenc') { showAlert(`${p.name} only accepts .${fmt} files, which ArchNest can't write yet. Pick "Encrypted CTB" or "Plain CTB" under File type if the printer also reads CTB, or save an STL and slice it in the printer's own software.`); return; }
-  let name = ($('sendName').value.trim() || last.name).replace(/\.[^.]+$/, '') + '.' + (fmt === 'ctbenc' ? 'ctb' : fmt);
-  const start = $('sendStart').checked;
-  if (lastSent && lastSent.ip === p.ip && lastSent.name === name && Date.now() - lastSent.at < 30 * 60000) {
-    const mins = Math.max(1, Math.round((Date.now() - lastSent.at) / 60000));
-    if (!(await askConfirm(`"${name}" was already sent to ${p.name} ${mins} min ago${lastSent.start ? ' and the print was started' : ''}.\n\nSend it again?`, { title: 'Already sent', ok: 'Send again' }))) return;
-  }
-  if (start && !(await askConfirm(`"${name}" is uploaded to ${p.name} and the print starts right away.\n\nMake sure the vat has resin and the build plate is clean.`, { title: 'Start printing now?', ok: 'Upload and start' }))) return;
-  $('btnDoSend').disabled = true;
-  const log = (t) => { $('sendLog').textContent = t; };
+  const name = nm.replace(/\.[^.]+$/, '') + '.' + (fmt === 'ctbenc' ? 'ctb' : fmt);
+  let ok = false;
   try {
     let body = last.blob;
     if (fmt === 'ctbenc') { log('Preparing the file for the printer…'); body = await encryptedBlob(); }
@@ -604,16 +663,17 @@ async function doSend() {
           if (!up0) up0 = { t: performance.now(), b: m.done };
           const secs = (performance.now() - up0.t) / 1000, rate = secs > 0.5 ? (m.done - up0.b) / secs : 0;
           const eta = rate ? Math.round((m.total - m.done) / rate) : 0;
-          $('sendBar').style.width = `${(100 * m.done) / m.total}%`;
+          if (bar) $('sendBar').style.width = `${(100 * m.done) / m.total}%`;
           log(`Uploading… ${(m.done / 1048576).toFixed(1)} / ${(m.total / 1048576).toFixed(1)} MB` + (rate ? ` · ${(rate / 1024).toFixed(0)} KB/s · ${eta >= 60 ? Math.floor(eta / 60) + ' min ' : ''}${eta % 60} s left` : ''));
         }
         else if (m.step === 'error') log('❌ ' + m.msg);
-        else if (m.step === 'done') { lastSent = { ip: p.ip, name, start, at: Date.now() }; log(start ? '✅ Uploaded and print started.' : `✅ Uploaded "${name}" to ${p.name}. Start it from the printer screen.`); }
+        else if (m.step === 'done') { ok = true; lastSent = { ip: p.ip, name, start, at: Date.now() }; log(start ? `✅ Uploaded "${name}" to ${p.name} and the print started.` : `✅ Uploaded "${name}" to ${p.name}. Start it from the printer screen.`); }
         else if (m.msg) log(m.msg);
       }
     }
   } catch (e) { log('❌ ' + e.message); }
-  $('btnDoSend').disabled = false;
+  if (ok) { rememberNet(p); if (ctx.markSent) ctx.markSent(sent.plate, { printer: p.name, name, start, at: Date.now() }); }
+  return ok;
 }
 
 // ---------------- import ----------------
@@ -649,16 +709,25 @@ async function importFile(file) {
   for (const r of results) {
     const p = { ...DEFAULT_RESIN, ...r.profile };
     for (const k of Object.keys(DEFAULT_RESIN)) if (typeof DEFAULT_RESIN[k] === 'number' && !Number.isFinite(+p[k])) p[k] = DEFAULT_RESIN[k];
-    p.printer = printerKey(); // imported into the current printer, like ChiTuBox
-    if (ownResins().some(([x]) => x.name === p.name)) p.name += ' (imported)';
+    // the resin goes to the printer the file was made for (same LCD resolution); without printer
+    // details in the file, to the current printer, like ChiTuBox
+    let note = `Imported from ${file.name} (${r.source}). Check the values, then Save.`;
+    let k = printerKey();
+    if (r.machine && r.machine.resX && ctx.addPrinter) {
+      const pr = ctx.addPrinter(r.machine, file.name);
+      if (pr) {
+        k = pr.key;
+        if (pr.added) note += ` Printer "${pr.name}" was added to the printer list.`;
+        else if (pr.key !== printerKey()) note += ` It was made for ${r.machine.resX}×${r.machine.resY} px, so it went to "${pr.name}".`;
+      }
+    }
+    p.printer = k;
+    if (ownResins(k).some(([x]) => x.name === p.name)) p.name += ' (imported)';
     resins.push(p);
     resinIdx = resins.length - 1;
-    let note = `Imported from ${file.name} (${r.source}). Check the values, then Save.`;
-    if (r.machine && r.machine.resX && ctx.addPrinter) {
-      const added = ctx.addPrinter(r.machine, file.name);
-      if (added) note += ` Printer "${added}" was added to the printer list.`;
-    }
-    saveResins(); renderResinSelect(); invalidate();
+    saveResins();
+    if (k !== printerKey() && ctx.selectPrinter) { lastPrinter = k; ctx.selectPrinter(k); resinIdx = resins.indexOf(p); saveResins(); }
+    renderResinSelect(); invalidate();
     openResinPage(note);
   }
 }
@@ -712,9 +781,9 @@ export function initPrint(c) {
   $('btnResinReset').onclick = () => { const n = $('rf_name').value; resins[resinIdx] = { ...structuredClone(DEFAULT_RESIN), name: n, printer: printerKey() }; openResinPage(); };
   document.querySelectorAll('.modal .close').forEach((b) => (b.onclick = () => b.closest('.modal').classList.remove('show')));
   $('btnSlice').onclick = () => slice();
-  $('btnSliceSend').onclick = sliceAndSend;
+  $('btnSliceSend').onclick = sliceAndPrint;
   $('btnSaveCtb').onclick = saveCtb;
-  $('btnSend').onclick = openSend;
+  $('btnSend').onclick = () => { $('sendStart').checked = false; openSend(); };
   $('btnDiscover').onclick = discoverPrinters;
   $('btnAddIp').onclick = addByIp;
   $('btnForget').onclick = forgetPrinter;

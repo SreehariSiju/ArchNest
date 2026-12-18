@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { parseSTL, buildBinarySTL } from './stl.js';
-import { layFlat, flip, recenter, repairMesh, baseFlatness, baseFill } from './geom.js';
+import { layFlat, flip, recenter, repairMesh, baseFlatness, baseFill, modelBase, openEdges } from './geom.js';
+import { textSolid, placeText } from './text3d.js';
 import { cutBelow } from './cutmesh.js';
 import { plateName } from './naming.js';
 import { request, fire } from './client.js';
@@ -16,8 +17,8 @@ import { deadDist, deadLabel } from './deadzones.js';
 import { columnMap, hollowInfo, autoHoles, probeHole, fitBaseHole, edgeAlong, holeGeometry } from './holes.js';
 
 // ---------------- settings ----------------
-// Known printers, offered when adding a printer. A new install has no printers in its list:
-// the user adds the ones they own (pick one of these, or enter the size of any other).
+// The two Phrozen printers that were built in up to 1.0.31 (only used to keep them on existing installs).
+// A new install has no printers in its list: the user adds the ones they own.
 const PRINTER_PRESETS = [
   { name: 'Phrozen Sonic Mighty Revo 16K', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230 },
   { name: 'Phrozen Sonic Mighty Revo 14K', w: 223.78, d: 126.98, h: 235, resX: 13320, resY: 5120 },
@@ -55,7 +56,7 @@ const savePrinters = () => {
   window.archnest?.flush?.(); // in the app: write it to disk now, so a deleted printer stays deleted
 };
 const DEFAULTS = { printer: 'revo16k', w: 211.68, d: 118.37, h: 235, resX: 15120, resY: 6230, gap: 2, margin: 3, step: 10, cell: 0.5, autoFlat: true, autoArrange: true, deadR: 3, deadTool: 'spot', deadBrush: 2, deadErase: 3,
-  cutH: 1, fillH: 2, deadTestT: 0.5, hollowWall: 2, hollowMode: 'off', holeD: 3, ventD: 3, ventN: 2, ventBase: true,
+  cutH: 1, fillH: 2, modelBaseH: 2, deadTestT: 0.5, textH: 4, textD: 0.8, hollowWall: 2, hollowMode: 'off', holeD: 3, ventD: 3, ventN: 2, ventBase: true,
   supTip: 0.4, supTipLen: 1.2, supSpacing: 2.5, supAngle: 45, supInternal: true,
   supPillar: 1.0, supFoot: 2.0, supLift: 5, supBrace: true, supBraceD: 0.8, supBraceH: 3,
   raftType: 'mini', raftT: 1.0, raftGap: 3, raftR: 3, supStruct: 'classic', treeDist: 4, tiltDeg: 20 };
@@ -111,41 +112,141 @@ scene.add(modelGroup);
 const expoGroup = new THREE.Group(); // exposure test cells (display only)
 scene.add(expoGroup);
 
-function textSprite(text) {
+function textSprite(text, color) {
   const cv = document.createElement('canvas');
   cv.width = 256; cv.height = 64;
   const g = cv.getContext('2d');
-  g.fillStyle = TH().label; g.font = '600 34px Segoe UI, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = color || TH().label; g.font = '600 34px Segoe UI, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText(text, 128, 32);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false }));
   sp.scale.set(32, 8, 1);
   return sp;
 }
 
+// Plates of the current build, like Bambu Studio: the active plate sits at 0,0 and its models are in
+// `models`; the other plates are drawn beside it (one plate width + PLATE_GAP apart) with their models.
+// Each plate is sliced and sent on its own. plates[i] = { models (null for the active one), print, sent }.
+const PLATE_GAP = 30;
+const pitch = () => S.w + PLATE_GAP;
+let plates = [{ models: null, print: null, sent: null }], curPlate = 0;
+const otherGroup = new THREE.Group();
+scene.add(otherGroup);
+const plateModels = (i) => (i === curPlate ? models : plates[i].models || []);
+// what was on a plate when it was sent: moving, adding or removing a model clears the "printed" mark
+const plateSig = (list) => JSON.stringify(list.map((m) => [m.uid, +m.mesh.position.x.toFixed(2), +m.mesh.position.y.toFixed(2), +m.mesh.rotation.z.toFixed(3), m.cut || 0, m.pos.length]));
+const isSent = (i) => !!(plates[i] && plates[i].sent && plates[i].sent.sig === plateSig(plateModels(i)));
+
 function buildPlate() {
   plateGroup.clear();
-  const W = S.w, D = S.d;
+  for (const g of [...otherGroup.children]) { for (const c of [...g.children]) if (c.userData.isModel) g.remove(c); otherGroup.remove(g); }
+  plates.forEach((p, i) => {
+    const g = new THREE.Group();
+    g.position.x = (i - curPlate) * pitch();
+    plateMeshes(g, i);
+    if (i === curPlate) { for (const c of [...g.children]) plateGroup.add(c); return; }
+    for (const m of p.models || []) { m.mesh.userData.isModel = true; g.add(m.mesh); }
+    otherGroup.add(g);
+  });
+  renderPlateBar();
+}
+function plateMeshes(group, i) {
+  const W = S.w, D = S.d, on = i === curPlate;
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: TH().plate, roughness: 0.9 }));
   plate.position.z = -0.05;
-  plate.name = 'plate';
-  plateGroup.add(plate);
+  if (on) plate.name = 'plate';
+  else { plate.material.transparent = true; plate.material.opacity = 0.75; }
+  group.add(plate);
   const pts = [];
   for (let x = 0; x <= W / 2; x += 10) for (const s of x ? [1, -1] : [1]) pts.push(s * x, -D / 2, 0, s * x, D / 2, 0);
   for (let y = 0; y <= D / 2; y += 10) for (const s of y ? [1, -1] : [1]) pts.push(-W / 2, s * y, 0, W / 2, s * y, 0);
   const grid = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)),
     new THREE.LineBasicMaterial({ color: TH().grid }));
-  plateGroup.add(grid);
+  group.add(grid);
   const b = [-W / 2, -D / 2, 0, W / 2, -D / 2, 0, W / 2, D / 2, 0, -W / 2, D / 2, 0];
   const border = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(b, 3)),
     new THREE.LineBasicMaterial({ color: TH().border }));
   border.position.z = 0.02;
-  plateGroup.add(border);
-  const front = textSprite('Front');
+  const sent = isSent(i);
+  if (sent) border.material.color.set(0x2ecc71);
+  else if (on) border.material.color.set(plates.length > 1 ? 0x7fb0ff : TH().border);
+  group.add(border);
+  const front = textSprite(plates.length > 1 ? `Plate ${i + 1}${sent ? ' ✓' : ''}` : sent ? 'Front ✓' : 'Front', sent ? '#2e9e5b' : null);
   front.position.set(0, -D / 2 - 9, 0);
-  plateGroup.add(front);
-  const ax = new THREE.AxesHelper(18);
-  ax.position.set(-W / 2 - 4, -D / 2 - 4, 0);
-  plateGroup.add(ax);
+  group.add(front);
+  if (on) {
+    const ax = new THREE.AxesHelper(18);
+    ax.position.set(-W / 2 - 4, -D / 2 - 4, 0);
+    group.add(ax);
+  }
+}
+// plate buttons under the view: switch plate, add one, remove one; a green ✓ on plates already sent
+function renderPlateBar() {
+  const el = $('plateBar');
+  if (!el) return;
+  el.innerHTML = '';
+  plates.forEach((p, i) => {
+    const b = document.createElement('button');
+    const n = plateModels(i).length, sent = isSent(i);
+    b.className = 'plateBtn' + (i === curPlate ? ' on' : '') + (sent ? ' sent' : '');
+    b.title = `Plate ${i + 1}: ${n} model(s)${sent ? `\nSent to ${p.sent.printer}${p.sent.start ? ' and printing' : ''} (${new Date(p.sent.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : ''}${plates.length > 1 ? '\nRight-click to remove this plate' : ''}`;
+    b.innerHTML = `${sent ? '<span class="ok">✓</span> ' : ''}Plate ${i + 1} <span class="dim">${n}</span>`;
+    b.onclick = () => switchPlate(i);
+    b.oncontextmenu = (e) => { e.preventDefault(); removePlate(i); };
+    el.appendChild(b);
+  });
+  const add = document.createElement('button');
+  add.className = 'plateBtn add'; add.textContent = '+ Plate'; add.title = 'Add an empty plate';
+  add.onclick = () => { addPlate(); switchPlate(plates.length - 1); };
+  el.appendChild(add);
+}
+function addPlate() { plates.push({ models: [], print: null, sent: null }); buildPlate(); return plates.length - 1; }
+// make plate j the active one. stay = keep the view where it is (the plates shift under the camera)
+function switchPlate(j, stay = false) {
+  if (j === curPlate || !plates[j]) return;
+  if (deadMode) toggleDead();
+  if (textMode) setTextMode(false);
+  const st = getBuildState();
+  plates[curPlate].models = models.slice();
+  plates[curPlate].print = { last: st.last, info: st.info };
+  for (const m of models) modelGroup.remove(m.mesh);
+  models.length = 0; selected.clear();
+  for (const m of plates[j].models) { m.mesh.removeFromParent(); delete m.mesh.userData.isModel; models.push(m); modelGroup.add(m.mesh); }
+  plates[j].models = null;
+  const dx = (j - curPlate) * pitch();
+  curPlate = j;
+  if (stay) { camera.position.x -= dx; controls.target.x -= dx; controls.update(); }
+  clearHistory();
+  setBuildState({ resinIdx: st.resinIdx, ...(plates[j].print || { last: null, info: '' }) });
+  buildPlate(); colorize(); updateExportInfo(); renderTabs();
+  Promise.all(models.map((m) => m.whenReady)).then(() => validate(true));
+  saveBuildSoon();
+}
+// move models of the active plate to plate j (not the active one)
+function moveToPlate(list, j) {
+  for (const m of list) {
+    modelGroup.remove(m.mesh); selected.delete(m);
+    models.splice(models.indexOf(m), 1);
+    m.mesh.position.x = 0; m.mesh.position.y = 0; m.off = false;
+    plates[j].models.push(m);
+  }
+  buildPlate(); colorize(); scheduleValidate();
+}
+async function removePlate(i) {
+  if (plates.length < 2) return;
+  const list = plateModels(i);
+  if (list.length && !(await askConfirm(`Its ${list.length} model(s) are removed too. This can't be undone.`, { title: `Remove plate ${i + 1}?`, ok: 'Remove plate', danger: true }))) return;
+  if (i === curPlate) switchPlate(i > 0 ? i - 1 : 1);
+  for (const m of plates[i].models || []) { m.mesh.removeFromParent(); m.mesh.geometry.dispose(); m.mesh.material.dispose(); if (m.supMesh) m.supMesh.geometry.dispose(); fire({ type: 'remove', id: m.id }); store.delGeom(m.uid); }
+  plates.splice(i, 1);
+  if (i < curPlate) curPlate--;
+  buildPlate(); renderTabs(); saveBuildSoon();
+}
+// a plate was sent to a printer (only called when the printer confirmed the upload)
+function markSent(plate, info) {
+  const i = plates.indexOf(plate);
+  if (i < 0) return;
+  plate.sent = { ...info, sig: plateSig(plateModels(i)) };
+  buildPlate(); saveBuildSoon();
 }
 
 // flat geometry of a dead zone, grown by `grow` mm (the red outline is the same shape grown a bit, drawn underneath)
@@ -609,7 +710,7 @@ async function addFiles(files) {
       let cmap = columnMap(pos);
       let hollowIn = hollowInfo(cmap).hollow;
       if (S.autoFlat && !hollowIn) { layFlat(pos); recenter(pos); cmap = columnMap(pos); hollowIn = hollowInfo(cmap).hollow; }
-      added.push(addModel(name, pos, { x: 0, y: 0, hollowIn }).then((m) => { m._cmap = cmap; m._cmapPos = m.pos; return m; }));
+      added.push(addModel(name, pos, { x: 0, y: 0, hollowIn }).then((m) => { m._cmap = cmap; m._cmapPos = m.pos; m.capped = rep.holes || 0; return m; }));
     } catch (e) {
       showAlert(`${f.name}: ${e.message}`);
     }
@@ -753,6 +854,22 @@ async function arrange(timeMs) {
   arranging = false;
   if (barRaf) { cancelAnimationFrame(barRaf); $('squeezeBar').hidden = true; }
   ['btnArrange', 'btnOptimize'].forEach((b) => ($(b).disabled = false));
+  // plate full: the rest go to the next plate (a new one if needed) and are arranged there, like Bambu Studio
+  if (res.unplaced.length && res.placements.length && S.morePlates !== false) {
+    const left = res.unplaced.map((id) => byId.get(id)).filter(Boolean);
+    const start = curPlate;
+    let j = curPlate + 1;
+    if (!plates[j]) addPlate();
+    moveToPlate(left, j);
+    await validate();
+    switchPlate(j);
+    await arrange(timeMs);
+    const used = plates.length - start;
+    switchPlate(start);
+    note = `${total} models arranged; the ones that didn't fit went to the next plate${used > 2 ? 's' : ''}. Click a plate (or its button below) to work on it.`;
+    updateStatus();
+    return;
+  }
   await validate();
   note = res.unplaced.length ? `${res.placements.length} of ${total} fit. ${res.unplaced.length} didn't fit (parked right of the plate).` : `All ${total} fit on the plate.`;
   updateStatus();
@@ -770,6 +887,8 @@ async function validate(keepSlice = false) {
     m.why = res.why ? res.why[m.id] : m.bad ? 'overlap' : undefined;
     m.off = m.bad && !onPlateCentre(m);
   }
+  // the plate changed since it was sent: drop the "printed" mark
+  if (plates[curPlate].sent && !isSent(curPlate)) { plates[curPlate].sent = null; buildPlate(); }
   colorize();
   updateExportInfo();
   refreshExpo();
@@ -837,7 +956,7 @@ async function exportSTL() {
 const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const ground = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-let deadMode = false, supMode = false, holeMode = false;
+let deadMode = false, supMode = false, holeMode = false, textMode = false;
 let drag = null;
 
 function setRay(e) {
@@ -881,9 +1000,18 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     return;
   }
   if (holeMode) { holeClick(); return; }
+  if (textMode) { textClick(); return; }
   if (supMode) { supportClick(); return; }
   const hits = ray.intersectObjects(modelGroup.children, true);
-  if (!hits.length) { drag = { empty: true, start }; return; }
+  if (!hits.length) {
+    // a click on another plate (or one of its models) makes it the active plate
+    if (plates.length > 1) {
+      const g = groundPoint();
+      const j = g ? curPlate + Math.round(g.x / pitch()) : -1;
+      if (g && j !== curPlate && plates[j] && Math.abs(g.x - (j - curPlate) * pitch()) <= S.w / 2 + 5 && Math.abs(g.y) <= S.d / 2 + 5) { switchPlate(j, true); return; }
+    }
+    drag = { empty: true, start }; return;
+  }
   const obj = hits[0].object.userData.support ? hits[0].object.parent : hits[0].object;
   const m = models.find((x) => x.mesh === obj);
   if (e.shiftKey) { selected.has(m) ? selected.delete(m) : selected.add(m); }
@@ -1025,6 +1153,7 @@ async function act(a) {
   if (a === 'flip') { for (const m of list) await reshape(m, flip); scheduleValidate(); }
   if (a === 'flat') { for (const m of list) await reshape(m, layFlat); scheduleValidate(); }
   if (a === 'del') removeModels(list);
+  if (a === 'plate') { const j = curPlate + 1 < plates.length ? curPlate + 1 : addPlate(); clearHistory(); moveToPlate(list, j); note = `Moved ${list.length} model(s) to plate ${j + 1}. Arrange there to place them.`; updateStatus(); return; }
   if (a === 'dup') { const n = await duplicate(list); selected.clear(); n.forEach((m) => selected.add(m)); colorize(); scheduleValidate(); }
 }
 $('toolbar').addEventListener('click', (e) => { const a = e.target.dataset.act; if (a) act(a); });
@@ -1053,7 +1182,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'l') act('flat');
   else if (k === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); act('dup'); }
   else if (k === 'a' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); models.forEach((m) => selected.add(m)); colorize(); }
-  else if (k === 'escape') { selected.clear(); if (deadMode) toggleDead(); if (supMode) setPlacement(false); if (holeMode) setHoleMode(false); colorize(); }
+  else if (k === 'escape') { selected.clear(); if (deadMode) toggleDead(); if (supMode) setPlacement(false); if (holeMode) setHoleMode(false); if (textMode) setTextMode(false); colorize(); }
 });
 
 function toggleDead() {
@@ -1098,47 +1227,50 @@ const plateChanged = () => {
   else { S.printer = 'custom'; pSel.value = 'custom'; $('btnPrinterDel').disabled = true; }
   saveSettings(); buildPlate(); buildDead(); scheduleValidate(); renderTabs();
 };
-// "Add printer" dialog: pick a known printer or "Other", and a name. Resolves { name, preset } or null.
+// "Add printer" dialog: the user's own printer, by name, resolution and build size. Resolves the values or null.
+// (A ChiTuBox profile or sliced file can be imported instead: the printer is read from it.)
 function askPrinter(title, intro) {
   return new Promise((resolve) => {
     const d = document.createElement('div');
     d.className = 'modal show';
+    const row = (k, label, step) => `<label style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">${label} <input data-k="${k}" type="${k === 'name' ? 'text' : 'number'}"${step ? ` step="${step}" min="0"` : ''} style="width:220px"></label>`;
     d.innerHTML = `<div class="dialog" style="max-width:460px"><header><h3></h3></header>
       <div class="form" style="display:block;line-height:1.5">
         ${intro ? `<p style="margin:0 0 10px">${intro}</p>` : ''}
-        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">Printer <select style="width:270px"></select></label>
-        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px">Name in the list <input type="text" style="width:270px"></label>
-        <p class="dim" style="margin:10px 0 0;font-size:12px">For another printer, pick <i>Other</i> and enter its resolution and build size below the list afterwards.</p>
+        ${row('name', 'Name')}${row('resX', 'LCD resolution X (px)', 1)}${row('resY', 'LCD resolution Y (px)', 1)}
+        ${row('w', 'Build width (mm)', 0.01)}${row('d', 'Build depth (mm)', 0.01)}${row('h', 'Build height (mm)', 1)}
+        <p class="dim" style="margin:8px 0 0;font-size:12px">The values are on the printer's spec sheet, or in its ChiTuBox machine settings.
+        Or <a href="#" data-a="imp">import a ChiTuBox profile or sliced .ctb</a>: the printer and the resin settings are read from it.</p>
+        <p class="warn" style="margin:6px 0 0;font-size:12px" hidden></p>
       </div>
       <footer><span style="flex:1"></span><button data-a="no">Cancel</button><button data-a="ok" class="primary">Add printer</button></footer></div>`;
     d.querySelector('h3').textContent = title;
-    const sel = d.querySelector('select'), inp = d.querySelector('input');
-    PRINTER_PRESETS.forEach((p, i) => sel.add(new Option(p.name, String(i))));
-    sel.add(new Option('Other (enter its size yourself)', 'other'));
-    let typed = false;
-    const fillName = () => { if (!typed) inp.value = sel.value === 'other' ? 'My printer' : PRINTER_PRESETS[+sel.value].name; };
-    sel.onchange = fillName; inp.oninput = () => { typed = true; };
-    fillName();
+    const f = (k) => d.querySelector(`[data-k="${k}"]`), warn = d.querySelector('.warn');
+    f('h').value = 200;
     const done = (v) => { d.remove(); resolve(v); };
-    const ok = () => { const name = inp.value.trim(); if (name) done({ name, preset: sel.value === 'other' ? null : PRINTER_PRESETS[+sel.value] }); };
-    d.onclick = (e) => { const a = e.target.dataset?.a; if (a === 'ok') ok(); else if (a === 'no') done(null); };
-    inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') done(null); };
+    const ok = () => {
+      const v = { name: f('name').value.trim() };
+      for (const k of ['resX', 'resY', 'w', 'd', 'h']) v[k] = parseFloat(f(k).value);
+      const bad = !v.name ? 'Give the printer a name.' : ['resX', 'resY', 'w', 'd', 'h'].some((k) => !(v[k] > 0)) ? 'Fill in the resolution and the build size.' : '';
+      if (bad) { warn.textContent = bad; warn.hidden = false; return; }
+      v.resX = Math.round(v.resX); v.resY = Math.round(v.resY);
+      done(v);
+    };
+    d.onclick = (e) => { const a = e.target.dataset?.a; if (a === 'ok') ok(); else if (a === 'no') done(null); else if (a === 'imp') { e.preventDefault(); done(null); $('resinFile').click(); } };
+    d.onkeydown = (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') done(null); };
     document.body.appendChild(d);
-    setTimeout(() => sel.focus(), 0);
+    setTimeout(() => f('name').focus(), 0);
   });
 }
 async function addPrinterDialog(first) {
-  const ans = await askPrinter(first ? 'Welcome to ArchNest: add your printer' : 'Add a printer',
-    first ? 'Pick the printer you print on. You can add more later with <b>+ New printer</b>, and delete any you don\'t use.' : '');
-  if (!ans) return;
-  const { name, preset } = ans;
-  if (Object.values(PRINTERS).some((p) => p.name.toLowerCase() === name.toLowerCase())) { await showAlert(`There is already a printer called "${name}".`); return addPrinterDialog(first); }
+  const v = await askPrinter(first ? 'Welcome to ArchNest: add your printer' : 'Add a printer',
+    first ? 'Add the printer you print on. You can add more later with <b>+ New printer</b>, and delete any you don\'t use.' : '');
+  if (!v) return;
+  if (Object.values(PRINTERS).some((p) => p.name.toLowerCase() === v.name.toLowerCase())) { await showAlert(`There is already a printer called "${v.name}".`); return addPrinterDialog(first); }
   const key = 'user_' + Date.now().toString(36);
-  const v = preset || { w: S.w, d: S.d, h: S.h || 235, resX: S.resX, resY: S.resY };
-  userPrinters[key] = { name, w: v.w, d: v.d, h: v.h || 235, resX: v.resX, resY: v.resY, user: true };
+  userPrinters[key] = { name: v.name, w: v.w, d: v.d, h: v.h, resX: v.resX, resY: v.resY, user: true };
   savePrinters(); rebuildPrinters();
   S.printer = key; fillPrinterSelect(); pSel.onchange();
-  if (!preset) await showAlert(`"${name}" is added. Set its Res X / Res Y, Width, Depth and Height below the printer list to match the printer; it keeps what you enter.`, { title: 'New printer' });
 }
 $('btnPrinterAdd').onclick = () => addPrinterDialog(false);
 if (firstRun && !Object.keys(userPrinters).length) setTimeout(() => addPrinterDialog(true), 600);
@@ -1227,8 +1359,23 @@ $('btnCutReset').onclick = () => { pushUndo(); setCut(selected.size ? [...select
 // Adds a solid under the model that fills every gap between the plate and the model's underside up to
 // `limit` mm, so the base rests flat without losing height. The fill becomes part of the model (Undo removes it).
 bindNum('fillH', 'fillH');
+bindNum('modelBaseH', 'modelBaseH');
 bindNum('deadTestT', 'deadTestT');
 $('btnDeadTest').onclick = () => { if (deadMode) toggleDead(); makeDeadTest(Math.max(0.1, Math.min(3, S.deadTestT || 0.5))); };
+// add triangles to a model (base fill, text): new geometry, footprint and saved copy
+async function addTris(m, tris) {
+  const pos = new Float32Array(m.pos.length + tris.length);
+  pos.set(m.pos); pos.set(tris, m.pos.length);
+  m.pos = pos; // new array: the undo history keeps the old one
+  m.mesh.geometry.dispose();
+  m.mesh.geometry = makeGeo(m.pos);
+  Object.assign(m, meshStats(m.pos));
+  store.putGeom(m.uid, m.name, m.pos);
+  m.ready = false;
+  const copy = m.pos.slice();
+  m.whenReady = request({ type: 'footprint', id: m.id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; renderList(); });
+  await m.whenReady;
+}
 async function fillBase(list, limit) {
   if (!list.length) { showAlert('No models to fill. Select models, or use "Fill all".'); return; }
   let done = 0, flat = 0;
@@ -1237,17 +1384,7 @@ async function fillBase(list, limit) {
     if (baseFlatness(m.pos).flat) { flat++; continue; }
     const f = baseFill(m.pos, limit);
     if (!f) continue;
-    const pos = new Float32Array(m.pos.length + f.tris.length);
-    pos.set(m.pos); pos.set(f.tris, m.pos.length);
-    m.pos = pos; // new array: the undo history keeps the old one
-    m.mesh.geometry.dispose();
-    m.mesh.geometry = makeGeo(m.pos);
-    Object.assign(m, meshStats(m.pos));
-    store.putGeom(m.uid, m.name, m.pos);
-    m.ready = false;
-    const copy = m.pos.slice();
-    m.whenReady = request({ type: 'footprint', id: m.id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; renderList(); });
-    await m.whenReady;
+    await addTris(m, f.tris);
     done++;
   }
   const flatNote = flat ? ` ${flat} model${flat === 1 ? '' : 's'} already sit${flat === 1 ? 's' : ''} flat: left as ${flat === 1 ? 'it is' : 'they are'}.` : '';
@@ -1259,6 +1396,42 @@ async function fillBase(list, limit) {
 }
 $('btnFillSel').onclick = () => { if (!selected.size) { showAlert('Select the models to fill first, or use "Fill all".'); return; } pushUndo(); fillBase([...selected], S.fillH); };
 $('btnFillAll').onclick = () => { pushUndo(); fillBase(models.filter((m) => !m.off), S.fillH); };
+// Scan to model: a raw scan becomes a printable model with a flat base (teeth up).
+// A closed scan keeps all its detail and gets a base under it; an open scan (just the surface) is
+// rebuilt as a solid from its top surface down to the base.
+async function makeModels(list) {
+  if (!list.length) { showAlert('Select the scans first, or use "All".'); return; }
+  pushUndo();
+  let open = 0;
+  busy = 'Building models…'; updateStatus();
+  for (const m of list) {
+    await new Promise((r) => setTimeout(r, 0));
+    // open scan: still has open edges, or its holes were capped by the repair on import
+    const isOpen = m.capped > 0 || openEdges(m.pos) > 0;
+    const r = modelBase(m.pos, { baseH: S.modelBaseH, open: isOpen });
+    if (isOpen) open++;
+    let pos = r.tris;
+    if (!r.replace) { pos = new Float32Array(m.pos.length + r.tris.length); pos.set(m.pos); pos.set(r.tris, m.pos.length); }
+    m.pos = pos; // new array: the undo history keeps the old one
+    recenter(m.pos);
+    m.mesh.geometry.dispose();
+    m.mesh.geometry = makeGeo(m.pos);
+    Object.assign(m, meshStats(m.pos));
+    m.cut = 0; m.sup = null; rebuildSupports(m);
+    m.holes = null; rebuildHoles(m);
+    store.putGeom(m.uid, m.name, m.pos);
+    m.ready = false;
+    const copy = m.pos.slice();
+    m.whenReady = request({ type: 'footprint', id: m.id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; renderList(); });
+    await m.whenReady;
+  }
+  busy = '';
+  scheduleValidate(); saveBuildSoon();
+  note = `${list.length} scan(s) turned into model(s) with a ${S.modelBaseH} mm flat base` + (open ? ` (${open} open scan(s) rebuilt as solids from the top surface).` : '.');
+  updateStatus();
+}
+$('btnModelSel').onclick = () => makeModels([...selected]);
+$('btnModelAll').onclick = () => makeModels(models.filter((m) => !m.off));
 
 // ---- supports ----
 const rebuildAllSupports = () => {
@@ -1426,9 +1599,47 @@ function openPanel(id) {
   if ($('pSup').hidden && supMode) setPlacement(false); // leaving the supports panel ends manual editing
   if ($('pDead').hidden && deadMode) toggleDead(); // same for dead-zone marking
   if ($('pHoles').hidden && holeMode) setHoleMode(false);
+  if ($('pText').hidden && textMode) setTextMode(false);
 }
 $('tools').onclick = (e) => { const b = e.target.closest('.tool'); if (b) openPanel(b.dataset.panel); };
 for (const p of document.querySelectorAll('.panel')) p.querySelector('.close').onclick = () => openPanel(p.id);
+
+// ---- text (names on models) ----
+bindNum('textH', 'textH');
+bindNum('textD', 'textD');
+function setTextMode(on) {
+  textMode = on;
+  if (on) { if (supMode) setPlacement(false); if (deadMode) toggleDead(); if (holeMode) setHoleMode(false); }
+  $('btnTextClick').classList.toggle('on', on);
+  $('btnTextClick').textContent = on ? 'Done' : 'Click to place';
+  view.classList.toggle('holemode', on);
+  if (on) $('status').textContent = 'Click the model where the text should go. Esc when done.';
+  else updateStatus();
+}
+$('btnTextClick').onclick = () => setTextMode(!textMode);
+async function textClick() {
+  const hit = ray.intersectObjects(models.map((m) => m.mesh), false)[0];
+  if (!hit || !hit.face) return;
+  const m = models.find((x) => x.mesh === hit.object);
+  if (!m) return;
+  const str = $('textStr').value.trim() || m.name;
+  const sol = textSolid(str, Math.max(1, S.textH), Math.max(0.2, S.textD), 0.6);
+  if (!sol) { showAlert('That text could not be made. Try shorter text or a smaller letter height.'); return; }
+  // in the model's own space: the clicked point and the face normal; letters point up, or to the back of the plate on a top face
+  const p = m.mesh.worldToLocal(hit.point.clone()), n = hit.face.normal.clone().normalize();
+  const inv = new THREE.Matrix4().copy(m.mesh.matrixWorld).invert();
+  const up = new THREE.Vector3(0, 0, 1).transformDirection(inv);
+  const upAlt = new THREE.Vector3(0, 1, 0).transformDirection(inv);
+  const flat = Math.abs(n.dot(up)) > 0.8;
+  const u = flat ? upAlt : up;
+  const tris = placeText(sol, p.toArray(), n.toArray(), u.toArray());
+  pushUndo();
+  busy = 'Adding text…'; updateStatus();
+  await addTris(m, tris);
+  busy = '';
+  note = `Added "${str}" to ${m.name}. Ctrl+Z takes it off.`;
+  updateStatus(); scheduleValidate(); invalidate(); saveBuildSoon();
+}
 
 // ---- hollow ----
 bindNum('hollowWall', 'hollowWall', () => { models.forEach(rebuildHoles); invalidate(); });
@@ -1884,16 +2095,20 @@ renderer.setAnimationLoop(() => { stepCamAnim(); controls.update(); renderer.ren
 // Add a printer read from an imported file. Returns its name, or null if it already exists.
 function addPrinter(m, fileName) {
   if (!(m.resX > 0 && m.resY > 0 && m.w > 0 && m.d > 0)) return null;
-  const same = Object.entries(PRINTERS).find(([k, p]) => k !== 'custom' && p.resX === m.resX && p.resY === m.resY && Math.abs(p.w - m.w) < 0.05 && Math.abs(p.d - m.d) < 0.05);
-  if (same) return null;
+  // a printer with this resolution is already in the list (same build size first): use it
+  const same = Object.entries(PRINTERS).filter(([k, p]) => k !== 'custom' && p.resX === m.resX && p.resY === m.resY);
+  const hit = same.find(([, p]) => Math.abs(p.w - m.w) < 0.05 && Math.abs(p.d - m.d) < 0.05) || same[0];
+  if (hit) return { key: hit[0], name: hit[1].name, added: false };
   let name = (m.name && m.name.trim() && m.name.trim() !== 'default') ? m.name.trim() : `Printer ${m.resX}×${m.resY} (${fileName})`;
   if (Object.values(PRINTERS).some((p) => p.name === name)) name += ` ${m.resX}×${m.resY}`;
   const key = 'user_' + Date.now().toString(36);
   const p = { name, w: m.w, d: m.d, h: m.h || 0, resX: m.resX, resY: m.resY, user: true };
   userPrinters[key] = p;
   savePrinters(); rebuildPrinters(); fillPrinterSelect();
-  return name;
+  return { key, name, added: true };
 }
+// switch to a printer (from print.js, e.g. after importing a resin made for another printer)
+function selectPrinter(k) { if (!PRINTERS[k] || S.printer === k) return; pSel.value = k; pSel.onchange(); }
 
 // ---------------- build tabs ----------------
 // Each tab is a whole build: its own models, printer, resin profile and sliced file.
@@ -1905,7 +2120,11 @@ const PRINTER_KEYS = ['printer', 'w', 'd', 'h', 'resX', 'resY'];
 function stashActive() {
   const b = builds[active]; if (!b) return;
   for (const k of PRINTER_KEYS) b[k] = S[k];
-  b.models = models.slice();
+  plates[curPlate].models = models.slice();
+  b.plates = plates.map((p) => ({ ...p, models: p.models.slice() }));
+  plates[curPlate].models = null;
+  b.plate = curPlate;
+  b.models = b.plates.flatMap((p) => p.models);
   b.print = getBuildState();
   b.hollow = S.hollowMode;
   b.cam = { pos: camera.position.toArray(), target: controls.target.toArray() };
@@ -1915,8 +2134,12 @@ function applyBuild(i) {
   clearHistory();
   const b = builds[i];
   for (const m of models) modelGroup.remove(m.mesh);
+  for (const g of [...otherGroup.children]) { for (const c of [...g.children]) if (c.userData.isModel) g.remove(c); otherGroup.remove(g); }
   models.length = 0; selected.clear(); note = '';
-  for (const m of b.models) { models.push(m); modelGroup.add(m.mesh); }
+  plates = (b.plates && b.plates.length ? b.plates : [{ models: b.models || [], print: null, sent: null }]).map((p) => ({ ...p, models: p.models.slice() }));
+  curPlate = Math.min(b.plate || 0, plates.length - 1);
+  for (const m of plates[curPlate].models) { delete m.mesh.userData.isModel; models.push(m); modelGroup.add(m.mesh); }
+  plates[curPlate].models = null;
   for (const k of PRINTER_KEYS) if (b[k] != null) S[k] = b[k];
   if (!PRINTERS[S.printer]) S.printer = 'custom';
   pSel.value = S.printer;
@@ -1925,7 +2148,7 @@ function applyBuild(i) {
   dead = JSON.parse(localStorage.getItem(deadKey()) || '[]');
   saveSettings(); buildPlate(); buildDead();
   if (b.cam) { camera.position.fromArray(b.cam.pos); controls.target.fromArray(b.cam.target); controls.update(); } else resetCamera();
-  setBuildState(b.print);
+  setBuildState({ ...(b.print || {}), ...(plates[curPlate].print || {}) });
   refreshExpo();
   colorize(); updateExportInfo(); renderTabs();
   Promise.all(models.map((m) => m.whenReady)).then(() => { if (builds[active] === b) validate(true); });
@@ -2020,7 +2243,7 @@ function renderTabs() {
   el.innerHTML = '';
   builds.forEach((b, i) => {
     const on = i === active;
-    const cnt = b.expo ? `${b.expo.times.length} cells` : on ? models.length : b.models.length;
+    const cnt = b.expo ? `${b.expo.times.length} cells` : on ? plates.reduce((s, p, k) => s + plateModels(k).length, 0) : b.models.length;
     const pk = on ? S.printer : b.printer;
     const pr = (PRINTERS[pk] || PRINTERS.custom).name.replace(/^Phrozen Sonic /, '');
     const rn = resinName(on ? getBuildState().resinIdx : b.print?.resinIdx ?? 0);
@@ -2042,7 +2265,12 @@ function buildRecord(b) {
   for (const k of PRINTER_KEYS) rec[k] = on ? S[k] : b[k];
   if (b.expo) rec.expo = b.expo;
   rec.hollow = (on ? S.hollowMode : b.hollow) || 'off';
-  rec.models = list.map((m) => ({ uid: m.uid, name: m.name, x: m.mesh.position.x, y: m.mesh.position.y, angle: m.mesh.rotation.z, cut: m.cut || 0, lift: m.lift || 0, sup: m.sup || null, supScale: m.supScale || 1, holes: m.holes || null, hollowIn: !!m.hollowIn }));
+  const pl = on ? plates : b.plates || [{ models: b.models || [] }];
+  rec.plates = pl.map((p) => ({ sent: p.sent || null }));
+  rec.plate = on ? curPlate : b.plate || 0;
+  const plateOf = new Map();
+  pl.forEach((p, i) => (on && i === curPlate ? models : p.models || []).forEach((m) => plateOf.set(m, i)));
+  rec.models = [...plateOf.keys()].map((m) => ({ plate: plateOf.get(m), uid: m.uid, name: m.name, x: m.mesh.position.x, y: m.mesh.position.y, angle: m.mesh.rotation.z, cut: m.cut || 0, lift: m.lift || 0, sup: m.sup || null, supScale: m.supScale || 1, holes: m.holes || null, hollowIn: !!m.hollowIn }));
   return rec;
 }
 function saveBuild(b) { if (b) store.putBuild(buildRecord(b)).catch((e) => console.warn('save build', e)); }
@@ -2065,11 +2293,14 @@ async function restoreBuilds() {
   for (const r of recs) {
     const b = { id: r.id, name: r.name, hollow: r.hollow || 'off', models: [], expo: r.expo, print: { resinIdx: resinIndexFor(r.resinName, r.printer) } };
     for (const k of PRINTER_KEYS) b[k] = r[k];
+    b.plates = (r.plates && r.plates.length ? r.plates : [{}]).map((p) => ({ models: [], print: null, sent: p.sent || null }));
+    b.plate = Math.min(r.plate || 0, b.plates.length - 1);
     for (const mr of r.models || []) {
       const g = await store.getGeom(mr.uid).catch(() => null);
       if (!g) continue;
-      b.models.push(createModel(mr.name, g.pos, { x: mr.x, y: mr.y, angle: mr.angle, cut: mr.cut, lift: mr.lift, sup: mr.sup, supScale: mr.supScale, holes: mr.holes, hollowIn: mr.hollowIn }, mr.uid));
+      (b.plates[mr.plate || 0] || b.plates[0]).models.push(createModel(mr.name, g.pos, { x: mr.x, y: mr.y, angle: mr.angle, cut: mr.cut, lift: mr.lift, sup: mr.sup, supScale: mr.supScale, holes: mr.holes, hollowIn: mr.hollowIn }, mr.uid));
     }
+    b.models = b.plates.flatMap((p) => p.models);
     builds.push(b);
   }
   if (!builds.length) {
@@ -2088,7 +2319,11 @@ initPrint({
   printerKey: () => S.printer,
   printerKeys: () => Object.keys(PRINTERS),
   printerName: (k) => (PRINTERS[k] || {}).name || k,
+  printerRes: (k) => { const p = PRINTERS[k]; return p ? `${p.resX}x${p.resY}` : ''; },
+  selectPrinter,
   renderer, scene, camera,
+  plateRef: () => plates[curPlate],
+  markSent,
   machine: () => ({ name: PRINTERS[S.printer].name, w: S.w, d: S.d, h: S.h || 235, resX: Math.round(S.resX), resY: Math.round(S.resY) }),
   meshes: () => exportable().flatMap((m) => (m.supMesh ? [m.mesh, m.supMesh] : [m.mesh])),
   hollow: () => ({ mode: S.hollowMode, wall: S.hollowWall, holeD: S.holeD }),
@@ -2116,4 +2351,4 @@ initPrint({
 startFresh();
 
 // test hook
-window.__ta = { models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize, frame: () => { stepCamAnim(); controls.update(); } };
+window.__ta = { get plates() { return plates; }, get curPlate() { return curPlate; }, markSent, switchPlate, models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize, frame: () => { stepCamAnim(); controls.update(); } };

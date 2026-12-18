@@ -439,3 +439,105 @@ export function baseFill(pos, limit, cell = 0.25, overlap = 0.15) {
   for (let k = 0; k < W; k++) { const t = h[k]; if (t) { const y = Y(0), xa = X(k), xb = X(k + 1); quad([xa, y, z0], [xb, y, z0], [xb, y, z0 + t], [xa, y, z0 + t]); } }
   return { tris: new Float32Array(tri), area: filledArea };
 }
+
+// open edges (each edge used by only one triangle): > 0 means the scan is an open surface, not a solid
+export function openEdges(pos) {
+  const key = (i) => `${Math.round(pos[i] * 1e4)},${Math.round(pos[i + 1] * 1e4)},${Math.round(pos[i + 2] * 1e4)}`;
+  const cnt = new Map();
+  for (let i = 0; i < pos.length; i += 9) {
+    const v = [key(i), key(i + 3), key(i + 6)];
+    for (let e = 0; e < 3; e++) {
+      const a = v[e], b = v[(e + 1) % 3];
+      const k = a < b ? a + '|' + b : b + '|' + a;
+      cnt.set(k, (cnt.get(k) || 0) + 1);
+    }
+  }
+  let n = 0;
+  for (const c of cnt.values()) if (c === 1) n++;
+  return n;
+}
+
+// Scan to model (like PreForm's model builder): a solid with a flat base, teeth up (+Z).
+// The model's outline on the plate is sampled on a grid. Each cell gets the lowest and highest
+// surface above it. Then:
+//  - closed scan (a solid): a plinth from the new flat bottom up into the model's underside
+//    (it overlaps the model by `overlap`; the slicer unions overlapping shells) -> { tris, replace: false }
+//  - open scan (a surface): a new solid from the top surface straight down to the flat bottom,
+//    which replaces the scan -> { tris, replace: true }
+// The base is `baseH` mm below the scan's lowest point. Small gaps in the outline (< 2 cells) are closed.
+export function modelBase(pos, { baseH = 2, open = false, cell = open ? 0.15 : 0.25, overlap = 0.3 } = {}) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, zMin = Infinity;
+  for (let i = 0; i < pos.length; i += 3) {
+    x0 = Math.min(x0, pos[i]); x1 = Math.max(x1, pos[i]); y0 = Math.min(y0, pos[i + 1]); y1 = Math.max(y1, pos[i + 1]); zMin = Math.min(zMin, pos[i + 2]);
+  }
+  x0 -= 2 * cell; y0 -= 2 * cell;
+  const W = Math.ceil((x1 - x0) / cell) + 3, H = Math.ceil((y1 - y0) / cell) + 3;
+  const lo = new Float32Array(W * H).fill(Infinity), hi = new Float32Array(W * H).fill(-Infinity);
+  for (let i = 0; i < pos.length; i += 9) {
+    const ax = pos[i], ay = pos[i + 1], az = pos[i + 2], bx = pos[i + 3], by = pos[i + 4], bz = pos[i + 5], cx = pos[i + 6], cy = pos[i + 7], cz = pos[i + 8];
+    const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+    if (Math.abs(det) < 1e-12) continue;
+    const i0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - x0) / cell - 0.5)), i1 = Math.min(W - 1, Math.floor((Math.max(ax, bx, cx) - x0) / cell - 0.5));
+    const j0 = Math.max(0, Math.ceil((Math.min(ay, by, cy) - y0) / cell - 0.5)), j1 = Math.min(H - 1, Math.floor((Math.max(ay, by, cy) - y0) / cell - 0.5));
+    for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+      const px = x0 + (k + 0.5) * cell, py = y0 + (j + 0.5) * cell;
+      const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / det, l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / det, l3 = 1 - l1 - l2;
+      if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
+      const z = l1 * az + l2 * bz + l3 * cz, q = j * W + k;
+      if (z < lo[q]) lo[q] = z;
+      if (z > hi[q]) hi[q] = z;
+    }
+  }
+  // outline: covered cells, with 1-cell gaps closed (grow 1, shrink 1)
+  let cov = new Uint8Array(W * H);
+  for (let q = 0; q < W * H; q++) cov[q] = hi[q] > -Infinity ? 1 : 0;
+  const grow = (src, v) => {
+    const out = new Uint8Array(W * H);
+    for (let j = 0; j < H; j++) for (let k = 0; k < W; k++) {
+      let any = !v, all = true;
+      for (let dj = -1; dj <= 1; dj++) for (let dk = -1; dk <= 1; dk++) {
+        const jj = j + dj, kk = k + dk, s = jj < 0 || kk < 0 || jj >= H || kk >= W ? 0 : src[jj * W + kk];
+        if (s) any = true; else all = false;
+      }
+      out[j * W + k] = v ? (any ? 1 : 0) : (all ? 1 : 0);
+    }
+    return out;
+  };
+  cov = grow(grow(cov, true), false);
+  // height of the top per covered cell: gap cells borrow the mean of their covered neighbours
+  const top = new Float32Array(W * H).fill(NaN);
+  for (let q = 0; q < W * H; q++) if (cov[q] && hi[q] > -Infinity) top[q] = open ? hi[q] : lo[q] + overlap;
+  for (let pass = 0; pass < 4; pass++) for (let j = 0; j < H; j++) for (let k = 0; k < W; k++) {
+    const q = j * W + k;
+    if (!cov[q] || !Number.isNaN(top[q])) continue;
+    let s = 0, n = 0;
+    for (const [dk, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const t = top[(j + dj) * W + k + dk]; if (t === t && t !== undefined) { s += t; n++; } }
+    if (n) top[q] = s / n;
+  }
+  for (let q = 0; q < W * H; q++) if (cov[q] && Number.isNaN(top[q])) top[q] = zMin + overlap;
+  const zb = zMin - baseH;
+  // corner heights: mean of the covered cells around each corner (a smooth top, no steps)
+  const CW = W + 1, ch = new Float32Array(CW * (H + 1));
+  for (let j = 0; j <= H; j++) for (let k = 0; k <= W; k++) {
+    let s = 0, n = 0;
+    for (const [kk, jj] of [[k - 1, j - 1], [k, j - 1], [k - 1, j], [k, j]]) if (kk >= 0 && jj >= 0 && kk < W && jj < H && cov[jj * W + kk]) { s += top[jj * W + kk]; n++; }
+    ch[j * CW + k] = n ? Math.max(zb + 0.05, s / n) : zb;
+  }
+  const tri = [];
+  const X = (k) => x0 + k * cell, Y = (j) => y0 + j * cell, Z = (k, j) => ch[j * CW + k];
+  const T = (a, b, c) => tri.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  const C = (k, j) => cov[j * W + k] && k >= 0 && j >= 0 && k < W && j < H;
+  for (let j = 0; j < H; j++) for (let k = 0; k < W; k++) {
+    if (!cov[j * W + k]) continue;
+    const p00 = [X(k), Y(j), Z(k, j)], p10 = [X(k + 1), Y(j), Z(k + 1, j)], p11 = [X(k + 1), Y(j + 1), Z(k + 1, j + 1)], p01 = [X(k), Y(j + 1), Z(k, j + 1)];
+    T(p00, p10, p11); T(p00, p11, p01); // top, facing up
+    const b00 = [X(k), Y(j), zb], b10 = [X(k + 1), Y(j), zb], b11 = [X(k + 1), Y(j + 1), zb], b01 = [X(k), Y(j + 1), zb];
+    T(b00, b11, b10); T(b00, b01, b11); // bottom, facing down
+    // walls where the neighbour is not covered, facing out
+    if (!(k > 0 && C(k - 1, j))) { T(b00, p00, p01); T(b00, p01, b01); } // -X
+    if (!(k < W - 1 && C(k + 1, j))) { T(b10, b11, p11); T(b10, p11, p10); } // +X
+    if (!(j > 0 && C(k, j - 1))) { T(b00, b10, p10); T(b00, p10, p00); } // -Y
+    if (!(j < H - 1 && C(k, j + 1))) { T(b01, p01, p11); T(b01, p11, b11); } // +Y
+  }
+  return { tris: new Float32Array(tri), replace: open };
+}

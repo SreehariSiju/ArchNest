@@ -8,7 +8,15 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.32
+## What's new in 1.0.33
+- **Text on models:** the new *Text* tool puts a name or label on a model as raised letters. Type the text (empty = the model's name), set height and depth, click the spot on the model. Ctrl+Z removes it.
+- **Several plates per build:** like Bambu Studio. When the models don't fit, Arrange and import put the rest on the next plate (a new one is added). *+ Plate* adds an empty plate, *To next plate* moves the selected models, click a plate to work on it, right-click its button to remove it. Each plate is sliced and sent on its own and its file is named after its own models.
+- **Slice & print:** slices the plate, uploads it to the printer used before with this printer profile (or the one online with the same screen) and starts the print. One question before it starts, with *Don't ask again*. No matching printer found: the Send window opens.
+- **Printed mark:** a green ✓ on the plate and a green plate border once the printer confirmed it got the file. It goes away when anything on that plate changes.
+- **Scan to model:** in the Cut panel, *Make model* turns a raw scan into a printable arch model with a flat base (teeth up). A closed scan keeps every detail and gets a base under it; an open scan is rebuilt as a solid from its top surface down to the base.
+- **Printers and resins:** adding a printer asks only for its name, screen resolution and build size (no preset printers), or import a ChiTuBox profile / .ctb. Resins follow the screen resolution: a 14K resin stays with the 14K printer, a new printer starts with the resins of a printer with the same screen, and an imported resin goes to the matching printer.
+
+## New in 1.0.32
 
 - **Your printers only:** a new install starts with no printers and asks for yours: pick a known printer (Phrozen Sonic Mighty Revo 14K / 16K) or *Other* and enter its size. *+ New printer* uses the same window. There are no built-in printers any more (and no *Restore built-in*): every printer in the list is yours and *Delete* removes it for good. Existing installs keep the printers they show now, with their resins, dead zones and builds.
 

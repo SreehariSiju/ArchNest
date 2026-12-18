@@ -99,6 +99,14 @@ ArchNest is free. If it saves you time and you'd like to support it, you can [bu
 
 ## What's new
 
+**1.0.33**
+- **Text on models:** the new *Text* tool puts a name or label on a model as raised letters. Type the text (empty = the model's name), set height and depth, click the spot on the model. Ctrl+Z removes it.
+- **Several plates per build:** like Bambu Studio. When the models don't fit, Arrange and import put the rest on the next plate (a new one is added). *+ Plate* adds an empty plate, *To next plate* moves the selected models, click a plate to work on it, right-click its button to remove it. Each plate is sliced and sent on its own and its file is named after its own models.
+- **Slice & print:** slices the plate, uploads it to the printer used before with this printer profile (or the one online with the same screen) and starts the print. One question before it starts, with *Don't ask again*. No matching printer found: the Send window opens.
+- **Printed mark:** a green ✓ on the plate and a green plate border once the printer confirmed it got the file. It goes away when anything on that plate changes.
+- **Scan to model:** in the Cut panel, *Make model* turns a raw scan into a printable arch model with a flat base (teeth up). A closed scan keeps every detail and gets a base under it; an open scan is rebuilt as a solid from its top surface down to the base.
+- **Printers and resins:** adding a printer asks only for its name, screen resolution and build size (no preset printers), or import a ChiTuBox profile / .ctb. Resins follow the screen resolution: a 14K resin stays with the 14K printer, a new printer starts with the resins of a printer with the same screen, and an imported resin goes to the matching printer.
+
 **1.0.32**
 - **Your printers only:** a new install starts with no printers and asks for yours: pick a known printer (Phrozen Sonic Mighty Revo 14K / 16K) or *Other* and enter its size. *+ New printer* uses the same window. There are no built-in printers any more (and no *Restore built-in*): every printer in the list is yours and *Delete* removes it for good. Existing installs keep the printers they show now, with their resins, dead zones and builds.
 
@@ -150,7 +158,7 @@ ArchNest is free. If it saves you time and you'd like to support it, you can [bu
 - Clearer message when a printer refuses the connection for a short while after starting a print, instead of `ECONNREFUSED`.
 
 **1.0.18**
-- **Your printers only:** a new install starts with no printers and asks for yours. *+ New printer* adds one: pick a known printer (Phrozen Sonic Mighty Revo 14K / 16K) or *Other* and enter its resolution and build size. *Delete* removes a printer for good.
+- **Your printers only:** a new install starts with no printers and asks for yours. *+ New printer* adds one: enter its name, screen resolution and build size, or import a ChiTuBox profile / sliced .ctb. Resins belong to printers with the same screen resolution. *Delete* removes a printer for good.
 
 **1.0.17**
 - **Export STL gives a solid, flat base:** models are cut where ArchNest cuts them and the base is closed, so ChiTuBox, PreForm and other slicers show the same model ArchNest prints (before, the part below the plate was still in the file and showed red or as slivers on the first layer). The STL file is named after the models, like the sliced file.

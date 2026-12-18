@@ -81,6 +81,15 @@ li .x:hover { color: var(--strong); }
 #toolbar.show { display: flex; }
 #status { position: absolute; left: 12px; bottom: 30px; background: var(--glass); padding: 6px 10px; border-radius: 5px; font-size: 13px; }
 #status:empty { display: none; }
+#bottomLeft { position: absolute; left: 12px; bottom: 30px; right: 90px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+#bottomLeft > * { pointer-events: auto; }
+#bottomLeft #status { position: static; }
+#plateBar { display: flex; gap: 6px; flex-wrap: wrap; }
+#plateBar .plateBtn { padding: 3px 10px; font-size: 12px; background: var(--glass); }
+#plateBar .plateBtn.on { border-color: #7fb0ff; color: #fff; background: #2b4a7a; }
+#plateBar .plateBtn.sent .ok { color: #3ccf7a; font-weight: 700; }
+#plateBar .plateBtn.sent { border-color: #2e9e5b; }
+#plateBar .plateBtn .dim { opacity: 0.65; margin-left: 2px; }
 #keys { position: absolute; left: 12px; right: 12px; bottom: 8px; font-size: 11px; color: var(--faint); }
 #view.deadmode canvas, #view.holemode canvas { cursor: crosshair; }
 #btnHoleClick.on { background: #2f6fd6; border-color: #3b7ce6; color: #fff; }
