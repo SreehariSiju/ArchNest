@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { parseSTL, buildBinarySTL } from './stl.js';
-import { layFlat, flip, recenter, repairMesh, baseFlatness, baseFill, modelBase, openEdges } from './geom.js';
+import { layFlat, flip, recenter, repairMesh, baseFlatness, baseFill } from './geom.js';
 import { textSolid, placeText } from './text3d.js';
+import { scanToModel, autoTrim, isOpenScan, orientScan } from './scanmodel.js';
 import { cutBelow } from './cutmesh.js';
 import { plateName } from './naming.js';
 import { request, fire } from './client.js';
@@ -331,6 +332,7 @@ function colorize() {
   }
   renderList();
   $('toolbar').classList.toggle('show', selected.size > 0);
+  updateTrimPreview();
 }
 
 function makeGeo(pos) {
@@ -691,7 +693,7 @@ async function addFiles(files) {
       for (const e of entries) list.push({ name: e.name, data: Promise.resolve(e.data) });
     } catch (e) { showAlert(`${r.name}: ${e.message}`); }
   }
-  const added = [], repaired = [];
+  const added = [], repaired = [], scans = [];
   let k = 0;
   pushUndo();
   for (const f of list) {
@@ -708,11 +710,15 @@ async function addFiles(files) {
       if (fixes.length) repaired.push(`${name}: ${fixes.join(', ')}`);
       // hollow check first, in the file's own orientation: "lay flat" would put an open-base shell
       // on its roof
+      // a raw open scan (big hole patched): stood teeth up instead of laid flat; Model makes it printable
+      const capAt = pos.length / 9 - (rep.capTris || 0);
+      const scan = rep.capTris > 0 && isOpenScan(pos, capAt);
+      if (scan) { orientScan(pos, capAt); scans.push(name); }
       recenter(pos);
       let cmap = columnMap(pos);
-      let hollowIn = hollowInfo(cmap).hollow;
-      if (S.autoFlat && !hollowIn) { layFlat(pos); recenter(pos); cmap = columnMap(pos); hollowIn = hollowInfo(cmap).hollow; }
-      added.push(addModel(name, pos, { x: 0, y: 0, hollowIn }).then((m) => { m._cmap = cmap; m._cmapPos = m.pos; m.capped = rep.holes || 0; return m; }));
+      let hollowIn = !scan && hollowInfo(cmap).hollow;
+      if (S.autoFlat && !hollowIn && !scan) { layFlat(pos); recenter(pos); cmap = columnMap(pos); hollowIn = hollowInfo(cmap).hollow; }
+      added.push(addModel(name, pos, { x: 0, y: 0, hollowIn }).then((m) => { m._cmap = cmap; m._cmapPos = m.pos; m.capped = rep.holes || 0; m.capTris = rep.capTris || 0; m.capAt = capAt; m.isScan = scan; return m; }));
     } catch (e) {
       showAlert(`${f.name}: ${e.message}`);
     }
@@ -726,7 +732,11 @@ async function addFiles(files) {
     updateStatus();
     console.info('Repaired on import:\n' + repaired.join('\n'));
   }
-  await checkBases(newModels.filter((m) => !m.hollowIn)); // an open-base shell is meant to stand on its rim
+  await checkBases(newModels.filter((m) => !m.hollowIn && !m.isScan)); // an open-base shell is meant to stand on its rim
+  if (scans.length) {
+    note = `${scans.length} raw scan(s) loaded and stood teeth up. Select one and use the Model tool to trim it and add a flat base.`;
+    updateStatus();
+  }
   await offerHoles(newModels.filter((m) => m.hollowIn || S.hollowMode !== 'off'));
 }
 
@@ -1437,23 +1447,54 @@ async function fillBase(list, limit) {
 $('btnFillSel').onclick = () => { if (!selected.size) { showAlert('Select the models to fill first, or use "Fill all".'); return; } pushUndo(); fillBase([...selected], S.fillH); };
 $('btnFillAll').onclick = () => { pushUndo(); fillBase(models.filter((m) => !m.off), S.fillH); };
 // Scan to model: a raw scan becomes a printable model with a flat base (teeth up).
-// A closed scan keeps all its detail and gets a base under it; an open scan (just the surface) is
-// rebuilt as a solid from its top surface down to the base.
+// Like a model builder: cut the scan flat at the trim height (the red plane), keep the scan surface above it
+// exactly as it is, and run its open edges straight down to a flat base. Hole patches added by the repair on
+// import are left out first, so an open intraoral scan is used as the surface it really is.
+function scanSurface(m) {
+  if (!m.capTris || m.capAt * 9 + m.capTris * 9 > m.pos.length) return m.pos;
+  const a = m.capAt * 9, b = a + m.capTris * 9, out = new Float32Array(m.pos.length - (b - a));
+  out.set(m.pos.subarray(0, a)); out.set(m.pos.subarray(b), a);
+  return out;
+}
+const trimOf = (m) => {
+  const v = parseFloat($('modelTrim').value);
+  if (v >= 0) return v;
+  if (m._autoTrimPos !== m.pos) { m._autoTrim = autoTrim(scanSurface(m)); m._autoTrimPos = m.pos; }
+  return m._autoTrim;
+};
+var trimPlane = null; // var: colorize() may run before this line
+function updateTrimPreview() {
+  if (trimPlane) { trimPlane.removeFromParent(); trimPlane.geometry.dispose(); trimPlane = null; }
+  if ($('pModel').hidden || selected.size !== 1) { $('modelTrim').placeholder = 'auto'; return; }
+  const m = [...selected][0];
+  if (!m || !m.mesh) return;
+  const t = trimOf(m);
+  $('modelTrim').placeholder = `auto ${t.toFixed(1)}`;
+  const g = m.mesh.geometry; if (!g.boundingBox) g.computeBoundingBox();
+  const bb = g.boundingBox, w = bb.max.x - bb.min.x + 6, d = bb.max.y - bb.min.y + 6;
+  trimPlane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color: 0xff4d4d, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+  trimPlane.position.set((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, bb.min.z + t);
+  trimPlane.renderOrder = 3;
+  m.mesh.add(trimPlane);
+}
+$('modelTrim').addEventListener('input', updateTrimPreview);
+$('btnTrimAuto').onclick = () => { $('modelTrim').value = ''; updateTrimPreview(); };
 async function makeModels(list) {
   if (!list.length) { showAlert('Select the scans first, or use "All".'); return; }
-  pushUndo();
-  let open = 0;
+  const snap = snapshot();
   busy = 'Building models…'; updateStatus();
+  let done = 0;
+  const fails = [];
   for (const m of list) {
     await new Promise((r) => setTimeout(r, 0));
-    // open scan: still has open edges, or its holes were capped by the repair on import
     bakeLabels(m);
-    const isOpen = m.capped > 0 || openEdges(m.pos) > 0;
-    const r = modelBase(m.pos, { baseH: S.modelBaseH, open: isOpen });
-    if (isOpen) open++;
-    let pos = r.tris;
-    if (!r.replace) { pos = new Float32Array(m.pos.length + r.tris.length); pos.set(m.pos); pos.set(r.tris, m.pos.length); }
-    m.pos = pos; // new array: the undo history keeps the old one
+    let r;
+    try { r = scanToModel(scanSurface(m), { trimH: trimOf(m), baseH: S.modelBaseH }); }
+    catch (e) { fails.push(`${m.name}: ${e.message}`); continue; }
+    if (!done) pushUndo(snap);
+    done++;
+    m.pos = r.pos; // new array: the undo history keeps the old one
+    m.capTris = 0;
     recenter(m.pos);
     m.mesh.geometry.dispose();
     m.mesh.geometry = makeGeo(m.pos);
@@ -1467,9 +1508,10 @@ async function makeModels(list) {
     await m.whenReady;
   }
   busy = '';
-  scheduleValidate(); saveBuildSoon();
-  note = `${list.length} scan(s) turned into model(s) with a ${S.modelBaseH} mm flat base` + (open ? ` (${open} open scan(s) rebuilt as solids from the top surface).` : '.');
+  scheduleValidate(); saveBuildSoon(); updateTrimPreview();
+  note = done ? `${done} scan(s) made into model(s): trimmed flat and a ${S.modelBaseH} mm base added. The teeth are kept as scanned. Ctrl+Z undoes it.` : '';
   updateStatus();
+  if (fails.length) showAlert(fails.join('\n'));
 }
 $('btnModelSel').onclick = () => makeModels([...selected]);
 $('btnModelAll').onclick = () => makeModels(models.filter((m) => !m.off));
@@ -1641,6 +1683,7 @@ function openPanel(id) {
   if ($('pDead').hidden && deadMode) toggleDead(); // same for dead-zone marking
   if ($('pHoles').hidden && holeMode) setHoleMode(false);
   if ($('pText').hidden && textMode) setTextMode(false);
+  updateTrimPreview();
 }
 $('tools').onclick = (e) => { const b = e.target.closest('.tool'); if (b) openPanel(b.dataset.panel); };
 for (const p of document.querySelectorAll('.panel')) p.querySelector('.close').onclick = () => openPanel(p.id);
@@ -2517,4 +2560,4 @@ initPrint({
 startFresh();
 
 // test hook
-window.__ta = { squeezeAll, get plates() { return plates; }, get curPlate() { return curPlate; }, markSent, switchPlate, models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize, frame: () => { stepCamAnim(); controls.update(); } };
+window.__ta = { makeModels, squeezeAll, get plates() { return plates; }, get curPlate() { return curPlate; }, markSent, switchPlate, models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize, frame: () => { stepCamAnim(); controls.update(); } };

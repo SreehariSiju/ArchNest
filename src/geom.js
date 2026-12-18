@@ -212,7 +212,7 @@ export function repairMesh(pos) {
   const shells = flipInsideOut(all, P);
   const out = new Float32Array(all.length * 3);
   for (let i = 0; i < all.length; i++) { const v = all[i]; out[i * 3] = P[v * 3]; out[i * 3 + 1] = P[v * 3 + 1]; out[i * 3 + 2] = P[v * 3 + 2]; }
-  return { pos: out, removed, flipped, holes, shells };
+  return { pos: out, removed, flipped, holes, shells, capTris: add.length / 3 }; // the hole caps are the last capTris triangles
 }
 
 // Undirected edges of an indexed mesh in a typed hash table: get(a, b) -> edge index;

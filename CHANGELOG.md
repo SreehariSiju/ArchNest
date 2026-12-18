@@ -2,6 +2,10 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.35
+- **Scan to model, rebuilt:** works like a model builder now. Select the scan and open *Model*: a red plane shows the trim height (automatic, or type your own). Everything below it is cut away (ragged scan edges, uneven bottom); the scan above it is kept exactly as scanned, so the teeth are untouched; the cut edge goes straight down to a flat base. No more solid blob or rough teeth.
+- **Raw scans load teeth up:** an open intraoral scan is stood teeth up on import (not laid flat) and skips the *Base is not flat* question; the status line points to the *Model* tool.
+
 ## 1.0.34
 - **Scan to model has its own button:** the new *Model* tool (under *Cut*) turns a raw scan into an arch model with a flat base.
 - **Movable text, like PreForm:** *Add text*, click the model, then drag the text over the model to move it. While it is selected (blue box) change its text, size, depth or angle (⟲ / ⟳ 15°); *Delete text* or Del removes it. Ctrl+Z undoes each change. Text becomes part of the model when it is flipped, laid flat, filled or made into a model.
