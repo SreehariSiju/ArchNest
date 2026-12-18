@@ -8,7 +8,12 @@ A resin slicer built for dental labs: **arrange** arches tightly, **repair** mod
 
 Click **Feedback** in the app (top left), or [open a form on GitHub](https://github.com/SreehariSiju/ArchNest/issues/new/choose). Comments, problems and ideas are all welcome.
 
-## What's new in 1.0.33
+## What's new in 1.0.34
+- **Scan to model has its own button:** the new *Model* tool (under *Cut*) turns a raw scan into an arch model with a flat base.
+- **Movable text, like PreForm:** *Add text*, click the model, then drag the text over the model to move it. While it is selected (blue box) change its text, size, depth or angle (⟲ / ⟳ 15°); *Delete text* or Del removes it. Ctrl+Z undoes each change. Text becomes part of the model when it is flipped, laid flat, filled or made into a model.
+- **Squeeze more works on the whole build:** the models of all plates are packed again from the first plate on, so they fit on as few plates as possible; plates left empty are removed. Plates already sent to a printer stay as they are (also *To next plate* skips them).
+
+## New in 1.0.33
 - **Text on models:** the new *Text* tool puts a name or label on a model as raised letters. Type the text (empty = the model's name), set height and depth, click the spot on the model. Ctrl+Z removes it.
 - **Several plates per build:** like Bambu Studio. When the models don't fit, Arrange and import put the rest on the next plate (a new one is added). *+ Plate* adds an empty plate, *To next plate* moves the selected models, click a plate to work on it, right-click its button to remove it. Each plate is sliced and sent on its own and its file is named after its own models.
 - **Slice & print:** slices the plate, uploads it to the printer used before with this printer profile (or the one online with the same screen) and starts the print. One question before it starts, with *Don't ask again*. No matching printer found: the Send window opens.

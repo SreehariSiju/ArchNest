@@ -593,6 +593,7 @@ function removeModels(list) {
 }
 
 async function reshape(m, fn) { // change the mesh itself (flip / lay flat)
+  bakeLabels(m);
   m.pos = m.pos.slice(); // new array: the undo history keeps the old one
   fn(m.pos);
   recenter(m.pos);
@@ -615,7 +616,8 @@ async function duplicate(list) {
     const pos = m.pos.slice();
     const id = nextId++;
     const n = { id, uid: crypto.randomUUID(), name: m.name, pos, ready: false, bad: false, vol: m.vol, h: m.h, cut: m.cut, lift: m.lift, sup: m.sup ? m.sup.map((p) => ({ ...p })) : null, supScale: m.supScale,
-      holes: m.holes ? m.holes.map((h) => ({ ...h })) : null, hollowIn: m.hollowIn };
+      holes: m.holes ? m.holes.map((h) => ({ ...h })) : null, hollowIn: m.hollowIn,
+      labels: m.labels ? m.labels.map((L) => ({ ...L })) : null, basePos: m.labels ? m.basePos : null };
     const mesh = makeModelMesh(n, pos);
     mesh.position.copy(m.mesh.position).add(new THREE.Vector3(8, -8, 0));
     mesh.rotation.z = m.mesh.rotation.z;
@@ -858,8 +860,10 @@ async function arrange(timeMs) {
   if (res.unplaced.length && res.placements.length && S.morePlates !== false) {
     const left = res.unplaced.map((id) => byId.get(id)).filter(Boolean);
     const start = curPlate;
+    // next plate that isn't sent yet (a printed plate is never repacked), else a new one
     let j = curPlate + 1;
-    if (!plates[j]) addPlate();
+    while (plates[j] && isSent(j)) j++;
+    if (!plates[j]) j = addPlate();
     moveToPlate(left, j);
     await validate();
     switchPlate(j);
@@ -1000,7 +1004,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     return;
   }
   if (holeMode) { holeClick(); return; }
-  if (textMode) { textClick(); return; }
+  if (textMode) { textDown(e); return; }
   if (supMode) { supportClick(); return; }
   const hits = ray.intersectObjects(modelGroup.children, true);
   if (!hits.length) {
@@ -1024,6 +1028,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   renderer.domElement.setPointerCapture(e.pointerId);
 });
 renderer.domElement.addEventListener('pointermove', (e) => {
+  if (drag && drag.label) { setRay(e); textDrag(); return; }
   if (drag && drag.dead && drag.dead !== true) {
     setRay(e);
     const p = groundPoint();
@@ -1048,6 +1053,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   drag.moved = true;
 });
 window.addEventListener('pointerup', (e) => {
+  if (drag && drag.label) { textUp(); drag = null; controls.enabled = true; return; }
   if (drag && drag.dead && drag.dead !== true) {
     const z = deadDraft; deadDraft = null;
     let keep = drag.dead === 'erase' ? drag.changed : false;
@@ -1065,7 +1071,8 @@ window.addEventListener('pointerup', (e) => {
 // ---------------- undo / redo and copy / paste (plate changes in the current tab) ----------------
 const undoStack = [], redoStack = [];
 const snapModel = (m) => ({ m, x: m.mesh.position.x, y: m.mesh.position.y, a: m.mesh.rotation.z, pos: m.pos, cut: m.cut || 0, lift: m.lift || 0,
-  sup: m.sup ? m.sup.map((q) => ({ ...q })) : null, supScale: m.supScale || 1, off: !!m.off, holes: m.holes ? m.holes.map((h) => ({ ...h })) : null });
+  sup: m.sup ? m.sup.map((q) => ({ ...q })) : null, supScale: m.supScale || 1, off: !!m.off, holes: m.holes ? m.holes.map((h) => ({ ...h })) : null,
+  labels: m.labels ? m.labels.map((L) => ({ ...L })) : null, basePos: m.basePos || null });
 const snapshot = () => models.map(snapModel);
 function pushUndo(snap) { undoStack.push(snap || snapshot()); if (undoStack.length > 60) undoStack.shift(); redoStack.length = 0; }
 function clearHistory() { undoStack.length = 0; redoStack.length = 0; }
@@ -1088,11 +1095,13 @@ async function restoreSnap(snap) {
       m.whenReady = request({ type: 'footprint', id: m.id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; });
       waits.push(m.whenReady);
     }
+    m.labels = r.labels ? r.labels.map((L) => ({ ...L })) : null; m.basePos = r.basePos;
     Object.assign(m, { cut: r.cut, lift: r.lift, sup: r.sup ? r.sup.map((q) => ({ ...q })) : null, supScale: r.supScale, off: r.off, holes: r.holes ? r.holes.map((h) => ({ ...h })) : null });
     m.mesh.position.x = r.x; m.mesh.position.y = r.y; m.mesh.rotation.z = r.a;
     rebuildSupports(m);
     rebuildHoles(m);
   }
+  selectLabel(null);
   const order = new Map(snap.map((r, i) => [r.m, i]));
   models.sort((a, b) => order.get(a) - order.get(b));
   selected.clear(); colorize(); renderList();
@@ -1153,7 +1162,7 @@ async function act(a) {
   if (a === 'flip') { for (const m of list) await reshape(m, flip); scheduleValidate(); }
   if (a === 'flat') { for (const m of list) await reshape(m, layFlat); scheduleValidate(); }
   if (a === 'del') removeModels(list);
-  if (a === 'plate') { const j = curPlate + 1 < plates.length ? curPlate + 1 : addPlate(); clearHistory(); moveToPlate(list, j); note = `Moved ${list.length} model(s) to plate ${j + 1}. Arrange there to place them.`; updateStatus(); return; }
+  if (a === 'plate') { let j = curPlate + 1; while (plates[j] && isSent(j)) j++; if (!plates[j]) j = addPlate(); clearHistory(); moveToPlate(list, j); note = `Moved ${list.length} model(s) to plate ${j + 1}. Arrange there to place them.`; updateStatus(); return; }
   if (a === 'dup') { const n = await duplicate(list); selected.clear(); n.forEach((m) => selected.add(m)); colorize(); scheduleValidate(); }
 }
 $('toolbar').addEventListener('click', (e) => { const a = e.target.dataset.act; if (a) act(a); });
@@ -1176,7 +1185,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && k === 'c') { if (selected.size) { e.preventDefault(); copySel(false); } return; }
   if (mod && k === 'x') { if (selected.size) { e.preventDefault(); copySel(true); } return; }
   if (mod && k === 'v') { e.preventDefault(); paste(); return; }
-  if (k === 'delete' || k === 'backspace') act('del');
+  if (k === 'delete' || k === 'backspace') { if (textMode && selLabel) deleteLabel(); else act('del'); }
   else if (k === 'r') act(e.shiftKey ? 'rotL' : 'rotR');
   else if (k === 'f') act('flip');
   else if (k === 'l') act('flat');
@@ -1334,7 +1343,37 @@ $('btnAdd').onclick = () => $('fileInput').click();
 $('fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
 $('btnClear').onclick = async () => { if (models.length && (await askConfirm('Every model on this plate is removed. Ctrl+Z brings them back.', { title: 'Remove all models?', ok: 'Remove all', danger: true }))) { pushUndo(); removeModels([...models]); } };
 $('btnArrange').onclick = () => { if (!arranging && models.length) pushUndo(); arrange(0); };
-$('btnOptimize').onclick = () => { if (!arranging && models.length) pushUndo(); arrange(15000); };
+$('btnOptimize').onclick = () => squeezeAll(15000);
+// Squeeze more works on the whole build: the models of every plate (except plates already sent to a
+// printer) are packed again from the first plate on, so they end up on as few plates as possible.
+async function squeezeAll(timeMs) {
+  if (arranging) return;
+  const free = plates.map((_, i) => i).filter((i) => !isSent(i));
+  if (!free.length) { note = 'All plates are already sent to a printer: nothing to squeeze.'; updateStatus(); return; }
+  if (free.length === 1 && plates.length === 1) { if (models.length) { pushUndo(); arrange(timeMs); } return; }
+  if (!free.some((i) => plateModels(i).length)) return;
+  if (curPlate !== free[0]) switchPlate(free[0]);
+  const before = plates.filter((_, i) => !isSent(i)).length;
+  // gather the models of the other unsent plates onto this one
+  for (const i of free) {
+    if (i === curPlate) continue;
+    for (const m of plates[i].models) { m.mesh.removeFromParent(); delete m.mesh.userData.isModel; models.push(m); modelGroup.add(m.mesh); }
+    plates[i].models = [];
+  }
+  // drop the plates that are empty now (sent plates stay)
+  for (let i = plates.length - 1; i >= 0; i--) {
+    if (i !== curPlate && !isSent(i) && !plates[i].models.length) { plates.splice(i, 1); if (i < curPlate) curPlate--; }
+  }
+  clearHistory(); // undo can't follow models between plates
+  selected.clear();
+  buildPlate(); colorize();
+  await arrange(timeMs);
+  for (let i = plates.length - 1; i > 0; i--) if (i !== curPlate && !isSent(i) && !plateModels(i).length) { plates.splice(i, 1); if (i < curPlate) curPlate--; }
+  buildPlate(); renderTabs(); saveBuildSoon();
+  const after = plates.filter((_, i) => !isSent(i)).length;
+  note = `Squeezed ${plates.reduce((s, _, i) => s + (isSent(i) ? 0 : plateModels(i).length), 0)} models onto ${after} plate${after > 1 ? 's' : ''}` + (after < before ? ` (was ${before}).` : '.') + (plates.some((_, i) => isSent(i)) ? ' Plates already sent were left as they are.' : '');
+  updateStatus();
+}
 $('btnDead').onclick = toggleDead;
 $('btnDeadClear').onclick = async () => { if (dead.length && (await askConfirm('All dead zones saved for this printer are removed. Undo brings them back.', { title: 'Clear all dead zones?', ok: 'Clear all', danger: true }))) { deadPush(); dead = []; deadCommit(); } };
 $('btnExport').onclick = exportSTL;
@@ -1364,6 +1403,7 @@ bindNum('deadTestT', 'deadTestT');
 $('btnDeadTest').onclick = () => { if (deadMode) toggleDead(); makeDeadTest(Math.max(0.1, Math.min(3, S.deadTestT || 0.5))); };
 // add triangles to a model (base fill, text): new geometry, footprint and saved copy
 async function addTris(m, tris) {
+  bakeLabels(m);
   const pos = new Float32Array(m.pos.length + tris.length);
   pos.set(m.pos); pos.set(tris, m.pos.length);
   m.pos = pos; // new array: the undo history keeps the old one
@@ -1407,6 +1447,7 @@ async function makeModels(list) {
   for (const m of list) {
     await new Promise((r) => setTimeout(r, 0));
     // open scan: still has open edges, or its holes were capped by the repair on import
+    bakeLabels(m);
     const isOpen = m.capped > 0 || openEdges(m.pos) > 0;
     const r = modelBase(m.pos, { baseH: S.modelBaseH, open: isOpen });
     if (isOpen) open++;
@@ -1605,40 +1646,165 @@ $('tools').onclick = (e) => { const b = e.target.closest('.tool'); if (b) openPa
 for (const p of document.querySelectorAll('.panel')) p.querySelector('.close').onclick = () => openPanel(p.id);
 
 // ---- text (names on models) ----
-bindNum('textH', 'textH');
-bindNum('textD', 'textD');
 function setTextMode(on) {
   textMode = on;
   if (on) { if (supMode) setPlacement(false); if (deadMode) toggleDead(); if (holeMode) setHoleMode(false); }
+  else selectLabel(null);
   $('btnTextClick').classList.toggle('on', on);
-  $('btnTextClick').textContent = on ? 'Done' : 'Click to place';
+  $('btnTextClick').textContent = on ? 'Done' : 'Add text';
   view.classList.toggle('holemode', on);
-  if (on) $('status').textContent = 'Click the model where the text should go. Esc when done.';
+  if (on) $('status').textContent = 'Click the model where the text should go, or drag a text to move it. Esc when done.';
   else updateStatus();
 }
 $('btnTextClick').onclick = () => setTextMode(!textMode);
-async function textClick() {
-  const hit = ray.intersectObjects(models.map((m) => m.mesh), false)[0];
-  if (!hit || !hit.face) return;
-  const m = models.find((x) => x.mesh === hit.object);
-  if (!m) return;
-  const str = $('textStr').value.trim() || m.name;
-  const sol = textSolid(str, Math.max(1, S.textH), Math.max(0.2, S.textD), 0.6);
-  if (!sol) { showAlert('That text could not be made. Try shorter text or a smaller letter height.'); return; }
-  // in the model's own space: the clicked point and the face normal; letters point up, or to the back of the plate on a top face
+
+// Text labels stay editable: each is kept as { text, h, d, p, n, u, a } in the model's own space and
+// is built into the model's mesh (m.pos = m.basePos + letters), so slicing, cutting, hollowing and
+// export see it as part of the model. Flip / lay flat / fill / make model bake them in for good.
+let selLabel = null; // { m, i }
+let labelBox = null;
+function labelTris(L) {
+  const sol = textSolid(L.text, L.h, L.d, 0.6);
+  if (!sol) return null;
+  const n = new THREE.Vector3(...L.n).normalize();
+  const u = new THREE.Vector3(...L.u).applyAxisAngle(n, ((L.a || 0) * Math.PI) / 180);
+  return placeText(sol, L.p, L.n, u.toArray());
+}
+function applyLabels(m, quick) {
+  if (!m.basePos) m.basePos = m.pos;
+  const parts = [m.basePos];
+  let n = m.basePos.length;
+  m.labelStart = [];
+  for (const L of m.labels || []) {
+    if (!L._t) L._t = labelTris(L) || new Float32Array(0);
+    m.labelStart.push(n / 9); parts.push(L._t); n += L._t.length;
+  }
+  const pos = new Float32Array(n);
+  let o = 0;
+  for (const p of parts) { pos.set(p, o); o += p.length; }
+  m.pos = pos;
+  m.mesh.geometry.dispose();
+  m.mesh.geometry = makeGeo(m.pos);
+  if (quick) return;
+  Object.assign(m, meshStats(m.pos));
+  store.putGeom(m.uid, m.name, m.pos);
+  m.ready = false;
+  const copy = m.pos.slice();
+  m.whenReady = request({ type: 'footprint', id: m.id, pos: copy }, [copy.buffer]).then(() => { m.ready = true; renderList(); });
+  scheduleValidate(); invalidate(); saveBuildSoon();
+}
+function bakeLabels(m) {
+  if (selLabel && selLabel.m === m) selectLabel(null);
+  m.labels = null; m.basePos = null;
+}
+// which label a triangle of the model's mesh belongs to (-1 = the model itself)
+function labelAt(m, tri) {
+  if (!m.labels || !m.labels.length || !m.labelStart || tri < m.labelStart[0]) return -1;
+  let i = 0;
+  while (i + 1 < m.labelStart.length && tri >= m.labelStart[i + 1]) i++;
+  return i;
+}
+// first hit on the model's own surface (not on its letters)
+function surfaceHit(m) {
+  const base = m.basePos ? m.basePos.length / 9 : Infinity;
+  return ray.intersectObject(m.mesh, false).find((h) => h.face && h.faceIndex < base);
+}
+// where a label sits, in the model's own space; letters point up, or to the back of the plate on a top face
+function labelFrame(m, hit) {
   const p = m.mesh.worldToLocal(hit.point.clone()), n = hit.face.normal.clone().normalize();
   const inv = new THREE.Matrix4().copy(m.mesh.matrixWorld).invert();
-  const up = new THREE.Vector3(0, 0, 1).transformDirection(inv);
-  const upAlt = new THREE.Vector3(0, 1, 0).transformDirection(inv);
-  const flat = Math.abs(n.dot(up)) > 0.8;
-  const u = flat ? upAlt : up;
-  const tris = placeText(sol, p.toArray(), n.toArray(), u.toArray());
+  const up = new THREE.Vector3(0, 0, 1).transformDirection(inv), back = new THREE.Vector3(0, 1, 0).transformDirection(inv);
+  const u = Math.abs(n.dot(up)) > 0.8 ? back : up;
+  return { p: p.toArray(), n: n.toArray(), u: u.toArray() };
+}
+function selectLabel(s) {
+  if (labelBox) { labelBox.removeFromParent(); labelBox.geometry.dispose(); labelBox = null; }
+  selLabel = s;
+  $('btnTextDel').disabled = $('btnTextRotL').disabled = $('btnTextRotR').disabled = !s;
+  if (!s) return;
+  const L = s.m.labels[s.i];
+  $('textStr').value = L.text; $('textH').value = L.h; $('textD').value = L.d;
+  if (!L._t || !L._t.length) return;
+  const box = new THREE.Box3().setFromArray(L._t).expandByScalar(0.3);
+  labelBox = new THREE.Box3Helper(box, 0x4f8cff);
+  labelBox.material.depthTest = false; labelBox.renderOrder = 5;
+  s.m.mesh.add(labelBox);
+}
+function editLabel(fn) {
+  if (!selLabel) return false;
+  const { m, i } = selLabel, L = m.labels[i];
   pushUndo();
-  busy = 'Adding text…'; updateStatus();
-  await addTris(m, tris);
-  busy = '';
-  note = `Added "${str}" to ${m.name}. Ctrl+Z takes it off.`;
-  updateStatus(); scheduleValidate(); invalidate(); saveBuildSoon();
+  m.labels = m.labels.map((x) => ({ ...x }));
+  fn(m.labels[i]); delete m.labels[i]._t;
+  applyLabels(m);
+  selectLabel({ m, i });
+  return true;
+}
+function deleteLabel() {
+  if (!selLabel) return;
+  const { m, i } = selLabel;
+  pushUndo();
+  m.labels = m.labels.filter((_, k) => k !== i);
+  selectLabel(null);
+  applyLabels(m);
+  note = 'Text removed.'; updateStatus();
+}
+$('btnTextDel').onclick = deleteLabel;
+$('btnTextRotL').onclick = () => editLabel((L) => { L.a = ((L.a || 0) + 15) % 360; });
+$('btnTextRotR').onclick = () => editLabel((L) => { L.a = ((L.a || 0) - 15) % 360; });
+let textTimer = 0;
+$('textStr').addEventListener('input', () => {
+  clearTimeout(textTimer);
+  textTimer = setTimeout(() => editLabel((L) => { L.text = $('textStr').value.trim() || selLabel.m.name; }), 350);
+});
+bindNum('textH', 'textH', () => editLabel((L) => { L.h = Math.max(1, S.textH); }));
+bindNum('textD', 'textD', () => editLabel((L) => { L.d = Math.max(0.2, S.textD); }));
+selectLabel(null);
+function textDown(e) {
+  const hits = ray.intersectObjects(models.map((m) => m.mesh), false).filter((h) => h.face);
+  if (!hits.length) { selectLabel(null); return; }
+  const m = models.find((x) => x.mesh === hits[0].object);
+  if (!m) return;
+  const snap = snapshot();
+  let i = labelAt(m, hits[0].faceIndex);
+  if (i < 0) {
+    // a new label at the clicked spot
+    const hit = surfaceHit(m);
+    if (!hit) return;
+    const str = $('textStr').value.trim() || m.name;
+    if (!textSolid(str, Math.max(1, S.textH), Math.max(0.2, S.textD), 0.6)) { showAlert('That text could not be made. Try shorter text or a smaller letter height.'); return; }
+    pushUndo(snap);
+    m.labels = [...(m.labels || []), { text: str, h: Math.max(1, S.textH), d: Math.max(0.2, S.textD), a: 0, ...labelFrame(m, hit) }];
+    i = m.labels.length - 1;
+    applyLabels(m);
+    note = `Added "${str}" to ${m.name}. Drag it to move it.`; updateStatus();
+    selectLabel({ m, i });
+    return;
+  }
+  selectLabel({ m, i });
+  drag = { label: true, m, i, snap, moved: false };
+  controls.enabled = false;
+  renderer.domElement.setPointerCapture(e.pointerId);
+}
+let textRaf = 0;
+function textDrag() {
+  const { m, i } = drag;
+  const hit = surfaceHit(m);
+  if (!hit) return;
+  if (!drag.moved) m.labels = m.labels.map((x) => ({ ...x })); // keep the undo copy as it was
+  drag.moved = true;
+  const L = m.labels[i];
+  Object.assign(L, labelFrame(m, hit)); delete L._t;
+  if (textRaf) return;
+  textRaf = requestAnimationFrame(() => { textRaf = 0; applyLabels(m, true); if (selLabel) selectLabel({ m, i }); });
+}
+function textUp() {
+  const { m, i, snap, moved } = drag;
+  if (!moved) return;
+  cancelAnimationFrame(textRaf); textRaf = 0;
+  pushUndo(snap);
+  applyLabels(m);
+  selectLabel({ m, i });
 }
 
 // ---- hollow ----
@@ -2351,4 +2517,4 @@ initPrint({
 startFresh();
 
 // test hook
-window.__ta = { get plates() { return plates; }, get curPlate() { return curPlate; }, markSent, switchPlate, models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize, frame: () => { stepCamAnim(); controls.update(); } };
+window.__ta = { squeezeAll, get plates() { return plates; }, get curPlate() { return curPlate; }, markSent, switchPlate, models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize, frame: () => { stepCamAnim(); controls.update(); } };
