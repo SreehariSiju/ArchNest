@@ -2,6 +2,11 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.36
+- **No more false "Base is not flat":** the check now looks at one thing: is the whole arch there in the bottom layer? If so, nothing is asked or cut. A small flap or uneven bottom (up to 1.5 mm) is trimmed by itself (Ctrl+Z undoes it). Only a model with a real piece of its base missing is asked about; crowns, rings and other parts never are.
+- **Raw scans become models on import:** an open scan is stood teeth up and level, the teeth are kept exactly as scanned, and a low flat base (about 3 mm under the scan) is added. The *Model* button is gone: nothing to press.
+- **Finished models with hairline cracks** are no longer mistaken for raw scans.
+
 ## 1.0.35
 - **Scan to model, rebuilt:** works like a model builder now. Select the scan and open *Model*: a red plane shows the trim height (automatic, or type your own). Everything below it is cut away (ragged scan edges, uneven bottom); the scan above it is kept exactly as scanned, so the teeth are untouched; the cut edge goes straight down to a flat base. No more solid blob or rough teeth.
 - **Raw scans load teeth up:** an open intraoral scan is stood teeth up on import (not laid flat) and skips the *Base is not flat* question; the status line points to the *Model* tool.

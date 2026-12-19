@@ -1,6 +1,6 @@
 // In-place mesh orientation helpers on non-indexed position arrays.
 
-function applyRotation(pos, m) { // m: 3x3 row-major
+export function applyRotation(pos, m) { // m: 3x3 row-major
   for (let i = 0; i < pos.length; i += 3) {
     const x = pos[i], y = pos[i + 1], z = pos[i + 2];
     pos[i] = m[0] * x + m[1] * y + m[2] * z;
@@ -10,7 +10,7 @@ function applyRotation(pos, m) { // m: 3x3 row-major
 }
 
 // Rotation matrix that maps unit vector a onto unit vector b.
-function rotBetween(a, b) {
+export function rotBetween(a, b) {
   const [ax, ay, az] = a, [bx, by, bz] = b;
   const vx = ay * bz - az * by, vy = az * bx - ax * bz, vz = ax * by - ay * bx;
   const c = ax * bx + ay * by + az * bz;
@@ -320,21 +320,22 @@ function earClip(loop, P) {
   return out;
 }
 
-// ---------- is the base flat? ----------
-// Lowest point of the model under each cell (cell mm) of its footprint. Model must sit on z = 0.
-// Returns { flat, touching, cutH, height }:
-//   touching = share of the footprint resting on the plate (within 0.15 mm)
-//   flat     = only the bottom layer decides: most of the footprint touches, or the part that touches
-//              is a real base (an arc or ring spanning the model, e.g. an arch whose teeth lean out over it)
-//   cutH     = lowest cut height that makes at least 95 % of the footprint flat
-export function baseFlatness(pos, cell = 0.5) {
+// Base check: is the whole arch there in the bottom layer? The outline seen from above is compared with what
+// rests on the plate: around every spot of the outline (a 9 mm window) at least 30% must touch. Undercuts and
+// teeth leaning out over the base are fine; a missing piece of the arch is not.
+// arch: the model has the size of a dental arch. Anything else (crowns, rings, parts) is not judged.
+// cutH: the lowest cut that leaves the whole arch on the plate (0 = already there, null = no cut does it).
+const FULL = 0.9; // whole arches with strongly leaning front teeth score 0.93 and up
+export function archBase(pos, cell = 0.5) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, zMax = -Infinity, zMin = Infinity;
   for (let i = 0; i < pos.length; i += 3) {
     x0 = Math.min(x0, pos[i]); x1 = Math.max(x1, pos[i]); y0 = Math.min(y0, pos[i + 1]); y1 = Math.max(y1, pos[i + 1]);
     zMax = Math.max(zMax, pos[i + 2]); zMin = Math.min(zMin, pos[i + 2]);
   }
+  const height = zMax - zMin, long = Math.max(x1 - x0, y1 - y0), short = Math.min(x1 - x0, y1 - y0);
+  const arch = long >= 40 && long <= 110 && short >= 28 && height >= 5 && height <= 45;
   const W = Math.max(1, Math.ceil((x1 - x0) / cell) + 1), H = Math.max(1, Math.ceil((y1 - y0) / cell) + 1);
-  const lo = new Float32Array(W * H).fill(Infinity);
+  const lo = new Float32Array(W * H).fill(Infinity); // lowest surface over each cell
   const put = (cx, cy, z) => { const k = cy * W + cx; if (z < lo[k]) lo[k] = z; };
   for (let i = 0; i < pos.length; i += 9) {
     const ax = pos[i], ay = pos[i + 1], az = pos[i + 2], bx = pos[i + 3], by = pos[i + 4], bz = pos[i + 5], cx = pos[i + 6], cy = pos[i + 7], cz = pos[i + 8];
@@ -350,23 +351,29 @@ export function baseFlatness(pos, cell = 0.5) {
       put(k, j, l1 * az + l2 * bz + l3 * cz);
     }
   }
-  const zs = [];
-  for (const z of lo) if (z !== Infinity) zs.push(z - zMin);
-  zs.sort((a, b) => a - b);
-  if (!zs.length) return { flat: true, touching: 1, cutH: 0, height: zMax - zMin };
-  const touching = zs.filter((z) => z <= 0.15).length / zs.length;
-  const cutH = Math.ceil((zs[Math.min(zs.length - 1, Math.floor(zs.length * 0.95))] + 0.05) * 10) / 10;
-  // how far the touching cells spread across the footprint, in X and in Y
-  let fx0 = W, fx1 = -1, fy0 = H, fy1 = -1, tx0 = W, tx1 = -1, ty0 = H, ty1 = -1;
-  for (let j = 0; j < H; j++) for (let k = 0; k < W; k++) {
-    const z = lo[j * W + k];
-    if (z === Infinity) continue;
-    fx0 = Math.min(fx0, k); fx1 = Math.max(fx1, k); fy0 = Math.min(fy0, j); fy1 = Math.max(fy1, j);
-    if (z - zMin <= 0.15) { tx0 = Math.min(tx0, k); tx1 = Math.max(tx1, k); ty0 = Math.min(ty0, j); ty1 = Math.max(ty1, j); }
-  }
-  const spread = tx1 < 0 ? 0 : Math.min((tx1 - tx0 + 1) / (fx1 - fx0 + 1), (ty1 - ty0 + 1) / (fy1 - fy0 + 1));
-  const flat = touching >= 0.85 || (touching >= 0.2 && spread >= 0.7);
-  return { flat, touching, spread, cutH, height: zMax - zMin };
+  // summed-area tables: how many cells of a window are outline / rest on the plate
+  const R = Math.round(4.5 / cell), W1 = W + 1;
+  const sum = (test) => {
+    const t = new Int32Array(W1 * (H + 1));
+    for (let j = 0; j < H; j++) for (let k = 0, row = 0; k < W; k++) { row += test(lo[j * W + k]) ? 1 : 0; t[(j + 1) * W1 + k + 1] = t[j * W1 + k + 1] + row; }
+    return t;
+  };
+  const win = (t, k, j) => {
+    const a = Math.max(0, k - R), b = Math.min(W, k + R + 1), c = Math.max(0, j - R), d = Math.min(H, j + R + 1);
+    return t[d * W1 + b] - t[c * W1 + b] - t[d * W1 + a] + t[c * W1 + a];
+  };
+  const outline = sum((z) => z !== Infinity), cells = outline[outline.length - 1];
+  if (!cells) return { arch, covered: 1, cutH: 0, height };
+  const coverage = (c) => {
+    const touch = sum((z) => z - zMin <= c + 0.15);
+    let ok = 0;
+    for (let j = 0; j < H; j++) for (let k = 0; k < W; k++) if (lo[j * W + k] !== Infinity && win(touch, k, j) >= 0.3 * win(outline, k, j)) ok++;
+    return ok / cells;
+  };
+  const covered = coverage(0);
+  let cutH = covered >= FULL ? 0 : null;
+  for (let i = 1; arch && cutH === null && i <= 0.6 * height * 10; i++) if (coverage(i / 10) >= FULL) cutH = i / 10;
+  return { arch, covered, cutH, height };
 }
 
 // Base fill: for a model whose bottom is uneven but too short to cut, build a solid that fills the gap
