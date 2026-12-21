@@ -2,6 +2,11 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.37
+- **Text wraps round the model:** text follows the surface of the model (curved front, sides, inside of the arch, round the corners) instead of standing flat in the air. Near the base or gum edge it moves up or down to stay on the model; a part that can't fit there is left out. Dragging from the gap between letters now moves the text instead of adding a second one.
+- **Plate count fixed:** the model count on the plate buttons now updates every time models are added, removed, undone or moved.
+- **Removing a model with ✕ in the list can be undone** with Ctrl+Z (before, Ctrl+Z undid the step before it).
+
 ## 1.0.36
 - **No more false "Base is not flat":** the check now looks at one thing: is the whole arch there in the bottom layer? If so, nothing is asked or cut. A small flap or uneven bottom (up to 1.5 mm) is trimmed by itself (Ctrl+Z undoes it). Only a model with a real piece of its base missing is asked about; crowns, rings and other parts never are.
 - **Raw scans become models on import:** an open scan is stood teeth up and level, the teeth are kept exactly as scanned, and a low flat base (about 3 mm under the scan) is added. The *Model* button is gone: nothing to press.

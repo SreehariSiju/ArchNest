@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { parseSTL, buildBinarySTL } from './stl.js';
 import { layFlat, flip, recenter, repairMesh, archBase, baseFill } from './geom.js';
-import { textSolid, placeText } from './text3d.js';
+import { textSolid, placeText, wrapText } from './text3d.js';
 import { scanToModel, isOpenScan, orientScan } from './scanmodel.js';
 import { cutBelow } from './cutmesh.js';
 import { plateName } from './naming.js';
@@ -641,13 +641,14 @@ function renderList() {
     li.className = (selected.has(m) ? 'sel ' : '') + (!m.ready ? 'wait' : m.bad ? 'bad' : '');
     li.innerHTML = `<span class="dot"></span><span class="name" title="${m.name}">${m.name}</span><span class="x" title="Remove">✕</span>`;
     li.onclick = (e) => {
-      if (e.target.classList.contains('x')) { removeModels([m]); return; }
+      if (e.target.classList.contains('x')) { pushUndo(); removeModels([m]); return; }
       if (!e.shiftKey) selected.clear();
       selected.has(m) && e.shiftKey ? selected.delete(m) : selected.add(m);
       colorize();
     };
     ul.appendChild(li);
   }
+  renderPlateBar(); // its model counts follow the list
   updateStatus();
 }
 
@@ -1652,9 +1653,11 @@ $('btnTextClick').onclick = () => setTextMode(!textMode);
 // export see it as part of the model. Flip / lay flat / fill / make model bake them in for good.
 let selLabel = null; // { m, i }
 let labelBox = null;
-function labelTris(L) {
+function labelTris(L, base) {
   const sol = textSolid(L.text, L.h, L.d, 0.6);
   if (!sol) return null;
+  const round = wrapText(sol, base, L.p, L.n, L.u, L.a || 0); // along the surface
+  if (round) return round;
   const n = new THREE.Vector3(...L.n).normalize();
   const u = new THREE.Vector3(...L.u).applyAxisAngle(n, ((L.a || 0) * Math.PI) / 180);
   return placeText(sol, L.p, L.n, u.toArray());
@@ -1665,7 +1668,7 @@ function applyLabels(m, quick) {
   let n = m.basePos.length;
   m.labelStart = [];
   for (const L of m.labels || []) {
-    if (!L._t) L._t = labelTris(L) || new Float32Array(0);
+    if (!L._t) L._t = labelTris(L, m.basePos) || new Float32Array(0);
     m.labelStart.push(n / 9); parts.push(L._t); n += L._t.length;
   }
   const pos = new Float32Array(n);
@@ -1692,6 +1695,14 @@ function labelAt(m, tri) {
   let i = 0;
   while (i + 1 < m.labelStart.length && tri >= m.labelStart[i + 1]) i++;
   return i;
+}
+// the label with letters within 2 mm of a point (-1 = none)
+function labelNear(m, point) {
+  const p = m.mesh.worldToLocal(point.clone());
+  return (m.labels || []).findIndex(({ _t: t }) => {
+    for (let k = 0; t && k < t.length; k += 3) if ((t[k] - p.x) ** 2 + (t[k + 1] - p.y) ** 2 + (t[k + 2] - p.z) ** 2 < 4) return true;
+    return false;
+  });
 }
 // first hit on the model's own surface (not on its letters)
 function surfaceHit(m) {
@@ -1756,6 +1767,7 @@ function textDown(e) {
   if (!m) return;
   const snap = snapshot();
   let i = labelAt(m, hits[0].faceIndex);
+  if (i < 0) i = labelNear(m, hits[0].point); // between the letters of a text: that text
   if (i < 0) {
     // a new label at the clicked spot
     const hit = surfaceHit(m);
