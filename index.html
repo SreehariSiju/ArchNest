@@ -52,6 +52,15 @@
         <button id="btnExport">Export plate STL</button>
         <div id="exportInfo" class="info"></div>
       </section>
+      <section>
+        <h2>Backup &amp; history</h2>
+        <div class="btns">
+          <button id="btnBackup" title="Save every build to one .zip: all models as STL files under their own names, with their plates and positions">Save backup</button>
+          <button id="btnBackupOpen" title="Open a backup .zip (or drop it on the plate)">Open backup…</button>
+        </div>
+        <input id="backupFile" type="file" accept=".zip" hidden />
+        <div class="btns"><button id="btnHistory" title="Every print with its STL files, printer, time and result">Print history</button></div>
+      </section>
       <div id="about"><span id="appVer"></span> · <button id="btnUpdate" class="linkBtn" title="See if a newer ArchNest is out">Check for updates</button></div>
     </aside>
 
@@ -223,6 +232,8 @@
         <canvas id="layerCanvas"></canvas>
       </div>
       <div id="dropHint">Drop STL files (or a .zip of them) here</div>
+      <div id="topStack">
+      <div id="notices"></div>
       <div id="toolbar">
         <button data-act="rotL" title="Rotate -15° (Shift+R)">⟲ 15°</button>
         <button data-act="rotR" title="Rotate +15° (R)">⟳ 15°</button>
@@ -231,6 +242,7 @@
         <button data-act="dup" title="Duplicate (Ctrl+D)">Duplicate</button>
         <button data-act="plate" title="Move to the next plate (a new plate if this is the last one)">To next plate</button>
         <button data-act="del" title="Delete (Del)">Delete</button>
+      </div>
       </div>
       <div id="bottomLeft"><div id="plateBar"></div><div id="status"></div></div>
       <div id="keys">Click = select · Shift+click = multi · Drag = move · R / Shift+R rotate · F flip · Del delete · Ctrl+A all · Right-drag = pan · Wheel = zoom</div>
@@ -305,6 +317,14 @@
         <button id="btnResinNew" title="Save these values as a new profile">Save as new</button>
         <button id="btnResinSave" class="primary">Save</button>
       </footer>
+    </div>
+  </div>
+
+  <div id="histModal" class="modal">
+    <div class="dialog wide hist">
+      <header><h3>Print history</h3><span id="histNote" class="dim"></span><button class="close" title="Close">✕</button></header>
+      <div class="histBar"><input id="histFind" type="text" placeholder="Search file, STL name or printer" /><select id="histPrinter"></select></div>
+      <div class="histList"><table><thead><tr><th>Started</th><th>File</th><th>Printer</th><th>Result</th><th>Time</th><th>Layers</th><th>Resin</th></tr></thead><tbody id="histBody"></tbody></table><div id="histEmpty" class="note"></div></div>
     </div>
   </div>
 

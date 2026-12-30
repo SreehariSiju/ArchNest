@@ -226,6 +226,30 @@ const server = http.createServer(async (req, res) => {
       const r = await sdcpRequest(q.ip, info, 0, {}, 5000);
       return json(res, 200, { info, status: r.status });
     }
+    // pause / resume / stop the running print. The extra header can't be sent by other web pages
+    // (the browser asks this server first, and it says no), so only ArchNest can stop a print.
+    if (url.pathname === '/api/control' && req.method === 'POST') {
+      if (req.headers['x-archnest'] !== '1') return json(res, 403, { error: 'Not allowed' });
+      const cmd = { pause: 129, stop: 130, resume: 131 }[q.action];
+      if (!cmd) return json(res, 400, { error: 'Unknown action' });
+      const info = await getInfo(q.ip, q.id, q.mb);
+      const r = await sdcpRequest(q.ip, info, cmd, {}, 8000);
+      const ack = r.response?.Data?.Ack ?? -1;
+      if (ack !== 0) return json(res, 409, { error: `The printer refused (code ${ack}).` });
+      return json(res, 200, { ok: true });
+    }
+    // the print history kept by the printer: task ids (Cmd 320), then their details (Cmd 321)
+    if (url.pathname === '/api/history') {
+      const info = await getInfo(q.ip, q.id, q.mb);
+      const ids = (await sdcpRequest(q.ip, info, 320, {}, 8000)).response?.Data?.HistoryData || [];
+      const known = new Set((q.known || '').split(',').filter(Boolean));
+      const want = ids.filter((id) => !known.has(id)).slice(0, 200), tasks = [];
+      for (let i = 0; i < want.length; i += 10) {
+        const r = await sdcpRequest(q.ip, info, 321, { Id: want.slice(i, i + 10) }, 10000);
+        tasks.push(...(r.response?.Data?.HistoryDetailList || []));
+      }
+      return json(res, 200, { total: ids.length, tasks });
+    }
     if (url.pathname === '/api/files') {
       const info = await getInfo(q.ip, q.id, q.mb);
       const r = await sdcpRequest(q.ip, info, 258, { Url: q.url || '/local/' }, 8000);

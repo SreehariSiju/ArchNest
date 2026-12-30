@@ -6,6 +6,7 @@ import { buildEncryptedCTB, parseEncryptedCtb } from './ctbenc.js';
 import { plateName } from './naming.js';
 import { parseChituCfg, parseChituCfgx, parseCtb } from './importers.js';
 import { buildExposureTest, drawPlan } from './exposure.js';
+import { initHistory, openHistory, recordSent, noteStatus, mergeTasks, knownTasks } from './history.js';
 import { askText, askConfirm, showAlert } from './ask.js';
 
 const $ = (id) => document.getElementById(id);
@@ -543,7 +544,44 @@ function printerRow({ p, st, off }) {
   return `<div class="pst"><div class="pstTop"><b>${name}</b><span>${T && L >= T ? 'Finishing…' : JOB_STATE[pi.Status] || 'Printing'}</span></div>` +
     `<div class="pstFile" title="${esc(pi.Filename || '')}">${esc(pi.Filename || '')}</div>` +
     `<div class="bar"><div style="width:${pct.toFixed(1)}%"></div></div>` +
-    `<div class="pstInfo"><span>${Math.round(pct)}% · layer ${L}/${T}</span><span>${eta}</span></div></div>`;
+    `<div class="pstInfo"><span>${Math.round(pct)}% · layer ${L}/${T}</span><span>${eta}</span></div>${jobButtons(p, pi)}</div>`;
+}
+// Pause / Resume and Stop under the progress bar. Off while the printer is still busy with the last command.
+const asked = new Map(); // printer id -> { action, at }: just clicked, the printer has not reported it yet
+function jobButtons(p, pi) {
+  const a = asked.get(p.mb), paused = pi.Status === 6;
+  if (a && (Date.now() - a.at > 60000 || (a.action === 'pause' && paused) || (a.action === 'resume' && [2, 3, 4].includes(pi.Status)) || [7, 8].includes(pi.Status))) asked.delete(p.mb);
+  const wait = asked.has(p.mb) || pi.Status === 5 || pi.Status === 7, off = wait ? ' disabled' : '', id = esc(p.mb);
+  const main = paused ? ['resume', '▶ Resume', 'Go on with the print'] : ['pause', '⏸ Pause', 'Pause the print (the printer first finishes the layer it is on)'];
+  return `<div class="pstBtns"><button data-job="${main[0]}" data-mb="${id}" title="${main[2]}"${off}>${main[1]}</button><button data-job="stop" data-mb="${id}" class="danger" title="Stop the print for good"${off}>■ Stop</button></div>`;
+}
+async function jobControl(mb, action) {
+  const p = netPrinters.find((x) => x.mb === mb);
+  if (!p) return;
+  const name = p.name.split(' – ')[0] || p.name;
+  if (action === 'stop' && !(await askConfirm('The print ends here and can\'t be continued.', { title: `Stop the print on ${name}?`, ok: 'Stop print', cancel: 'Keep printing', danger: true }))) return;
+  asked.set(mb, { action, at: Date.now() });
+  for (const b of document.querySelectorAll('.pstBtns button')) if (b.dataset.mb === mb) b.disabled = true;
+  try {
+    const r = await fetch('/api/control?' + new URLSearchParams({ ip: p.ip, id: p.id, mb, action }), { method: 'POST', headers: { 'X-ArchNest': '1' } });
+    if (!r.ok) throw new Error((await r.json()).error);
+  } catch (e) { asked.delete(mb); showAlert(`${name} did not ${action} the print.\n\n${e.message}`, { title: 'Printer' }); }
+  setTimeout(pollPrinters, 1500);
+}
+// print history: shown at once from what is saved, then filled up from the printers
+async function showHistory() {
+  openHistory();
+  const list = netPrinters.filter((p) => p.proto !== 'legacy' && p.ip && p.id && p.mb);
+  if (!list.length || !(await checkHelper())) { $('histNote').textContent = ''; return; }
+  $('histNote').textContent = 'Asking the printers…';
+  const quiet = (await Promise.all(list.map(async (p) => {
+    try {
+      const r = await fetch('/api/history?' + new URLSearchParams({ ip: p.ip, id: p.id, mb: p.mb, known: knownTasks(p).join(',') }));
+      if (!r.ok) return p.name;
+      mergeTasks(p, (await r.json()).tasks);
+    } catch { return p.name; }
+  }))).filter(Boolean);
+  $('histNote').textContent = quiet.length ? `Not reachable now: ${quiet.map((n) => n.split(' – ')[0]).join(', ')}` : '';
 }
 // ---------------- print finished: sound + notification ----------------
 // Each printer's running job is remembered by its TaskId; when that job reports Finished (9)
@@ -613,6 +651,7 @@ async function pollPrinters() {
     const rows = await Promise.all(list.map(printerState));
     $('printerStatus').innerHTML = rows.map(printerRow).join('');
     watchFinish(rows);
+    for (const { p, st } of rows) if (st) noteStatus(p, st);
     $('printersCard').hidden = false;
   } else $('printersCard').hidden = true;
   pollTimer = setTimeout(pollPrinters, document.hidden ? 60000 : 15000);
@@ -639,7 +678,7 @@ async function doSend() {
 }
 // upload `last` to network printer p (and start it). Marks the plate as printed only when the printer said it got it.
 async function sendTo(p, { name: nm, start, log, bar }) {
-  const sent = last;
+  const sent = last, stl = sent.plate && ctx.names ? ctx.names() : []; // the plate's STL names, for the history
   if (p.resX && (p.resX !== last.resX || p.resY !== last.resY)) { showAlert(`This file was sliced for ${last.resX}×${last.resY} but ${p.name} is ${p.resX}×${p.resY}. Pick the matching printer in the Printer box and slice again.`); return; }
   let fmt = sendFormat(p);
   if (fmt === 'ctbenc' && !last.ctb) fmt = 'ctb';
@@ -672,7 +711,11 @@ async function sendTo(p, { name: nm, start, log, bar }) {
       }
     }
   } catch (e) { log('❌ ' + e.message); }
-  if (ok) { rememberNet(p); if (ctx.markSent) ctx.markSent(sent.plate, { printer: p.name, name, start, at: Date.now() }); }
+  if (ok) {
+    recordSent(p, { file: name, stl, resin: sent.resin?.name, ml: sent.stats?.volumeMl, grams: sent.stats?.grams, layers: sent.stats?.layers });
+    setTimeout(pollPrinters, 3000);
+    rememberNet(p); if (ctx.markSent) ctx.markSent(sent.plate, { printer: p.name, name, start, at: Date.now() });
+  }
   return ok;
 }
 
@@ -788,6 +831,9 @@ export function initPrint(c) {
   $('btnAddIp').onclick = addByIp;
   $('btnForget').onclick = forgetPrinter;
   $('btnDoSend').onclick = doSend;
+  initHistory();
+  $('btnHistory').onclick = showHistory;
+  $('printerStatus').onclick = (e) => { const b = e.target.closest('[data-job]'); if (b) jobControl(b.dataset.mb, b.dataset.job); };
   // File type is remembered per printer
   $('sendPrinter').addEventListener('change', syncSendType);
   $('sendType').onchange = () => {

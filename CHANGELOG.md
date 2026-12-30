@@ -2,6 +2,14 @@
 
 All notable changes to ArchNest. Download any version from the [Releases page](https://github.com/SreehariSiju/ArchNest/releases).
 
+## 1.0.38
+- **Flat bases are no longer flagged:** *Lay flat* used to leave some models tilted by about 0.1°, so a flat base looked uneven. It now lays them exactly flat. Teeth and gums that lean out over the base are ignored; only a bottom that really hangs above the plate counts. Unevenness up to 0.3 mm is taken up on import by sinking the model that much.
+- **No more cut and hole pop-ups:** a small notice at the top of the view says when a base is not flat or a hollow model has no vent holes. Its button selects those models and opens the *Cut* or *Holes* tool.
+- **Pause, resume and stop a print** with the buttons under the print progress bar. Stop asks first.
+- **Plate locking:** click the lock on a plate's button. Its models can't be moved, changed or removed, and new files go to another plate.
+- **Print history:** every print with its STL names, printer, start time, result, duration, layers and resin, with search. It also reads the history kept by the printer.
+- **Backup:** *Save backup* puts every build in one .zip, with all models as STL files under their own names. *Open backup* (or dropping the .zip on the plate) brings everything back where it was. Text on models comes back as part of the model.
+
 ## 1.0.37
 - **Text wraps round the model:** text follows the surface of the model (curved front, sides, inside of the arch, round the corners) instead of standing flat in the air. Near the base or gum edge it moves up or down to stay on the model; a part that can't fit there is left out. Dragging from the gap between letters now moves the text instead of adding a second one.
 - **Plate count fixed:** the model count on the plate buttons now updates every time models are added, removed, undone or moved.

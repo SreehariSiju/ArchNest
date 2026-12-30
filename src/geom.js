@@ -41,15 +41,46 @@ export function layFlat(pos) {
     const d = nx * pos[i] + ny * pos[i + 1] + nz * pos[i + 2];
     const key = `${Math.round(nx * 25)},${Math.round(ny * 25)},${Math.round(nz * 25)},${Math.round(d / 0.4)}`;
     let b = buckets.get(key);
-    if (!b) buckets.set(key, (b = { a: 0, x: 0, y: 0, z: 0 }));
+    if (!b) buckets.set(key, (b = { a: 0, x: 0, y: 0, z: 0, d: 0 }));
     const a = l / 2;
-    b.a += a; b.x += nx * a; b.y += ny * a; b.z += nz * a;
+    b.a += a; b.d += d * a; b.x += nx * a; b.y += ny * a; b.z += nz * a;
   }
   let best = null;
   for (const b of buckets.values()) if (!best || b.a > best.a) best = b;
   if (!best) return pos;
   const l = Math.hypot(best.x, best.y, best.z);
   applyRotation(pos, rotBetween([best.x / l, best.y / l, best.z / l], [0, 0, -1]));
+  return trueUp(pos, -best.d / best.a);
+}
+// The bucket above holds only part of a scanned base, which leaves the model tilted by about 0.1 degree
+// (up to 0.4 mm over an arch). Fit a plane through the whole base (all faces looking down near height z)
+// and turn the model onto that.
+function trueUp(pos, z) {
+  for (const near of [0.8, 0.4, 0.25]) {
+    let w = 0, sx = 0, sy = 0, sz = 0, xx = 0, xy = 0, yy = 0, xz = 0, yz = 0;
+    for (let i = 0; i < pos.length; i += 9) {
+      const ux = pos[i + 3] - pos[i], uy = pos[i + 4] - pos[i + 1], uz = pos[i + 5] - pos[i + 2];
+      const vx = pos[i + 6] - pos[i], vy = pos[i + 7] - pos[i + 1], vz = pos[i + 8] - pos[i + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
+      if (l < 1e-12 || nz > -0.97 * l) continue;
+      if (Math.abs((pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3 - z) > near) continue;
+      for (let e = 0; e < 3; e++) { // edge midpoints: exact for a plane fit over the triangle
+        const a = i + e * 3, b = i + ((e + 1) % 3) * 3, m = l / 6;
+        const x = (pos[a] + pos[b]) / 2, y = (pos[a + 1] + pos[b + 1]) / 2, h = (pos[a + 2] + pos[b + 2]) / 2 - z;
+        w += m; sx += m * x; sy += m * y; sz += m * h; xx += m * x * x; xy += m * x * y; yy += m * y * y; xz += m * x * h; yz += m * y * h;
+      }
+    }
+    if (!w) break;
+    const cx = sx / w, cy = sy / w, cz = sz / w;
+    xx = xx / w - cx * cx; yy = yy / w - cy * cy; xy = xy / w - cx * cy; xz = xz / w - cx * cz; yz = yz / w - cy * cz;
+    const det = xx * yy - xy * xy;
+    if (!(det > 1)) break; // too small or too narrow to say
+    const a = (xz * yy - yz * xy) / det, b = (yz * xx - xz * xy) / det, l = Math.hypot(a, b, 1);
+    if (Math.hypot(a, b) > 0.03) break; // not the same face any more
+    const M = rotBetween([a / l, b / l, -1 / l], [0, 0, -1]);
+    applyRotation(pos, M);
+    z = M[6] * cx + M[7] * cy + M[8] * (z + cz);
+  }
   return pos;
 }
 
@@ -320,12 +351,15 @@ function earClip(loop, P) {
   return out;
 }
 
-// Base check: is the whole arch there in the bottom layer? The outline seen from above is compared with what
-// rests on the plate: around every spot of the outline (a 9 mm window) at least 30% must touch. Undercuts and
-// teeth leaning out over the base are fine; a missing piece of the arch is not.
+// Base check: does the bottom of the arch rest on the plate? The outline seen from above is compared with what
+// touches the plate: every spot of the outline needs some contact within about 7 mm. Teeth and gums that lean
+// out over the base are fine (they are never that far from it); a piece of the arch whose bottom hangs above
+// the plate is not.
 // arch: the model has the size of a dental arch. Anything else (crowns, rings, parts) is not judged.
-// cutH: the lowest cut that leaves the whole arch on the plate (0 = already there, null = no cut does it).
-const FULL = 0.9; // whole arches with strongly leaning front teeth score 0.93 and up
+// cutH: the lowest cut that puts the whole bottom on the plate (0 = already there, null = no cut does it).
+// Up to SEAT mm is no real unevenness (scan noise, a speck under the base).
+export const SEAT = 0.3;
+const FULL = 0.9, TOUCH = 0.15;
 export function archBase(pos, cell = 0.5) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, zMax = -Infinity, zMin = Infinity;
   for (let i = 0; i < pos.length; i += 3) {
@@ -352,7 +386,7 @@ export function archBase(pos, cell = 0.5) {
     }
   }
   // summed-area tables: how many cells of a window are outline / rest on the plate
-  const R = Math.round(4.5 / cell), W1 = W + 1;
+  const R = Math.round(7 / cell), W1 = W + 1;
   const sum = (test) => {
     const t = new Int32Array(W1 * (H + 1));
     for (let j = 0; j < H; j++) for (let k = 0, row = 0; k < W; k++) { row += test(lo[j * W + k]) ? 1 : 0; t[(j + 1) * W1 + k + 1] = t[j * W1 + k + 1] + row; }
@@ -365,9 +399,9 @@ export function archBase(pos, cell = 0.5) {
   const outline = sum((z) => z !== Infinity), cells = outline[outline.length - 1];
   if (!cells) return { arch, covered: 1, cutH: 0, height };
   const coverage = (c) => {
-    const touch = sum((z) => z - zMin <= c + 0.15);
+    const touch = sum((z) => z - zMin <= c + 0.1);
     let ok = 0;
-    for (let j = 0; j < H; j++) for (let k = 0; k < W; k++) if (lo[j * W + k] !== Infinity && win(touch, k, j) >= 0.3 * win(outline, k, j)) ok++;
+    for (let j = 0; j < H; j++) for (let k = 0; k < W; k++) if (lo[j * W + k] !== Infinity && win(touch, k, j) >= TOUCH * win(outline, k, j)) ok++;
     return ok / cells;
   };
   const covered = coverage(0);

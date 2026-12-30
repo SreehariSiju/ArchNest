@@ -25,7 +25,42 @@ export async function readZip(buf, wanted = () => true) {
     if (method === 0) data = raw.slice().buffer;
     else if (method === 8) data = await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
     else throw new Error(`${name}: unsupported zip compression (${method})`);
-    out.push({ name: name.split('/').pop(), data });
+    out.push({ name: name.split('/').pop(), path: name, data });
   }
   return out;
+}
+
+// ZIP writer: files = [{ name, data: Uint8Array | ArrayBuffer }] -> Blob
+const CRC = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
+export async function writeZip(files, onFile = () => {}) {
+  const parts = [], dir = [], now = new Date();
+  const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  let at = 0, dirSize = 0;
+  for (const f of files) {
+    onFile(f);
+    const raw = new Uint8Array(typeof f.data === 'function' ? f.data() : f.data), name = new TextEncoder().encode(f.name);
+    let c = 0xffffffff;
+    for (let i = 0; i < raw.length; i++) c = CRC[(c ^ raw[i]) & 255] ^ (c >>> 8);
+    const body = await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).blob();
+    const head = (central) => {
+      const h = new DataView(new ArrayBuffer(central ? 46 : 30)), o = central ? 2 : 0;
+      h.setUint32(0, central ? 0x02014b50 : 0x04034b50, true);
+      if (central) h.setUint16(4, 20, true);
+      h.setUint16(4 + o, 20, true); h.setUint16(6 + o, 0x800, true); h.setUint16(8 + o, 8, true);
+      h.setUint16(10 + o, time, true); h.setUint16(12 + o, date, true);
+      h.setUint32(14 + o, (c ^ 0xffffffff) >>> 0, true); h.setUint32(18 + o, body.size, true); h.setUint32(22 + o, raw.length, true);
+      h.setUint16(26 + o, name.length, true);
+      if (central) h.setUint32(42, at, true);
+      return h;
+    };
+    parts.push(head(false), name, body); dir.push(head(true), name);
+    dirSize += 46 + name.length;
+    at += 30 + name.length + body.size;
+    if (at > 0xf0000000) throw new Error('too big for one zip file (4 GB)');
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, dirSize, true); end.setUint32(16, at, true);
+  return new Blob([...parts, ...dir, end], { type: 'application/zip' });
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { parseSTL, buildBinarySTL } from './stl.js';
-import { layFlat, flip, recenter, repairMesh, archBase, baseFill } from './geom.js';
+import { layFlat, flip, recenter, repairMesh, archBase, baseFill, SEAT } from './geom.js';
 import { textSolid, placeText, wrapText } from './text3d.js';
 import { scanToModel, isOpenScan, orientScan } from './scanmodel.js';
 import { cutBelow } from './cutmesh.js';
@@ -10,7 +10,7 @@ import { request, fire } from './client.js';
 import { initPrint, invalidate, getLast, getBuildState, setBuildState, updateSummary, resinName, currentResin, runSlice, printerSwitched, dropPrinterResins, resinIndexFor, makeDeadTest } from './print.js';
 import * as store from './store.js';
 import { askText, askConfirm, showAlert, openFeedback, askChoice, checkForUpdates, offerInstall } from './ask.js';
-import { readZip } from './zip.js';
+import { readZip, writeZip } from './zip.js';
 import { buildExpoPreview, disposeGroup } from './expoPreview.js';
 import { SUPPORT_DEFAULTS, autoSupportPoints, supportGeometry, liftFor, tipBase } from './supports.js';
 import { smartSupportPoints } from './smartSupports.js';
@@ -135,6 +135,20 @@ scene.add(otherGroup);
 const plateModels = (i) => (i === curPlate ? models : plates[i].models || []);
 // what was on a plate when it was sent: moving, adding or removing a model clears the "printed" mark
 const plateSig = (list) => JSON.stringify(list.map((m) => [m.uid, +m.mesh.position.x.toFixed(2), +m.mesh.position.y.toFixed(2), +m.mesh.rotation.z.toFixed(3), m.cut || 0, m.pos.length]));
+const isFixed = (i) => isSent(i) || !!plates[i]?.locked; // never repacked, takes no models from other plates
+function nextFree(i) { let j = i + 1; while (plates[j] && isFixed(j)) j++; return plates[j] ? j : addPlate(); }
+// may the active plate be changed? (every edit asks this first)
+function unlocked() {
+  if (!plates[curPlate].locked) return true;
+  note = `Plate ${curPlate + 1} is locked. Click the lock on its button to unlock it.`; updateStatus();
+  return false;
+}
+function toggleLock(i) {
+  plates[i].locked = !plates[i].locked;
+  if (i === curPlate && plates[i].locked) { setHoleMode(false); setTextMode(false); setPlacement(false); }
+  note = plates[i].locked ? `Plate ${i + 1} locked: its models can't be moved, changed or removed.` : `Plate ${i + 1} unlocked.`;
+  buildPlate(); updateStatus(); saveBuildSoon();
+}
 const isSent = (i) => !!(plates[i] && plates[i].sent && plates[i].sent.sig === plateSig(plateModels(i)));
 
 function buildPlate() {
@@ -171,7 +185,7 @@ function plateMeshes(group, i) {
   if (sent) border.material.color.set(0x2ecc71);
   else if (on) border.material.color.set(plates.length > 1 ? 0x7fb0ff : TH().border);
   group.add(border);
-  const front = textSprite(plates.length > 1 ? `Plate ${i + 1}${sent ? ' ✓' : ''}` : sent ? 'Front ✓' : 'Front', sent ? '#2e9e5b' : null);
+  const front = textSprite((plates.length > 1 ? `Plate ${i + 1}` : 'Front') + (sent ? ' ✓' : '') + (plates[i].locked ? ' 🔒' : ''), sent ? '#2e9e5b' : null);
   front.position.set(0, -D / 2 - 9, 0);
   group.add(front);
   if (on) {
@@ -188,10 +202,10 @@ function renderPlateBar() {
   plates.forEach((p, i) => {
     const b = document.createElement('button');
     const n = plateModels(i).length, sent = isSent(i);
-    b.className = 'plateBtn' + (i === curPlate ? ' on' : '') + (sent ? ' sent' : '');
+    b.className = 'plateBtn' + (i === curPlate ? ' on' : '') + (sent ? ' sent' : '') + (p.locked ? ' locked' : '');
     b.title = `Plate ${i + 1}: ${n} model(s)${sent ? `\nSent to ${p.sent.printer}${p.sent.start ? ' and printing' : ''} (${new Date(p.sent.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : ''}${plates.length > 1 ? '\nRight-click to remove this plate' : ''}`;
-    b.innerHTML = `${sent ? '<span class="ok">✓</span> ' : ''}Plate ${i + 1} <span class="dim">${n}</span>`;
-    b.onclick = () => switchPlate(i);
+    b.innerHTML = `${sent ? '<span class="ok">✓</span> ' : ''}Plate ${i + 1} <span class="dim">${n}</span><span class="lock" title="${p.locked ? 'Unlock this plate' : 'Lock this plate: its models stay exactly as they are'}"><svg viewBox="0 0 16 16" width="12" height="12"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="${p.locked ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V4.5a3 3 0 0 1 5.8-1'}" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>`;
+    b.onclick = (e) => { if (e.target.closest('.lock')) toggleLock(i); else switchPlate(i); };
     b.oncontextmenu = (e) => { e.preventDefault(); removePlate(i); };
     el.appendChild(b);
   });
@@ -234,6 +248,7 @@ function moveToPlate(list, j) {
 }
 async function removePlate(i) {
   if (plates.length < 2) return;
+  if (plates[i].locked) { note = `Plate ${i + 1} is locked. Unlock it first.`; updateStatus(); return; }
   const list = plateModels(i);
   if (list.length && !(await askConfirm(`Its ${list.length} model(s) are removed too. This can't be undone.`, { title: `Remove plate ${i + 1}?`, ok: 'Remove plate', danger: true }))) return;
   if (i === curPlate) switchPlate(i > 0 ? i - 1 : 1);
@@ -641,7 +656,7 @@ function renderList() {
     li.className = (selected.has(m) ? 'sel ' : '') + (!m.ready ? 'wait' : m.bad ? 'bad' : '');
     li.innerHTML = `<span class="dot"></span><span class="name" title="${m.name}">${m.name}</span><span class="x" title="Remove">✕</span>`;
     li.onclick = (e) => {
-      if (e.target.classList.contains('x')) { pushUndo(); removeModels([m]); return; }
+      if (e.target.classList.contains('x')) { if (!unlocked()) return; pushUndo(); removeModels([m]); return; }
       if (!e.shiftKey) selected.clear();
       selected.has(m) && e.shiftKey ? selected.delete(m) : selected.add(m);
       colorize();
@@ -681,18 +696,23 @@ async function addFiles(files) {
     .map((f) => ({ name: f.name, data: readDropped(f) }));
   reads.forEach((r) => r.data.catch(() => {}));
   if (!reads.length) return;
-  if (builds[active]?.expo) { showAlert('This tab is an exposure test. Click "+ New build" to start a plate with models.'); return; }
+  if (builds[active]?.expo && !(reads.length === 1 && /\.zip$/i.test(reads[0].name))) { showAlert('This tab is an exposure test. Click "+ New build" to start a plate with models.'); return; }
   // unpack zips into their STL files
   const list = [];
   for (const r of reads) {
     if (!/\.zip$/i.test(r.name)) { list.push(r); continue; }
     busy = `Opening ${r.name}…`; updateStatus();
     try {
-      const entries = await readZip(await r.data, (n) => /\.stl$/i.test(n) && !/(^|\/)__MACOSX\//.test(n));
+      const entries = await readZip(await r.data, (n) => n === BACKUP_INFO || (/\.stl$/i.test(n) && !/(^|\/)__MACOSX\//.test(n)));
+      if (entries.some((e) => e.path === BACKUP_INFO)) { await openBackup(entries); continue; }
       if (!entries.length) showAlert(`${r.name}: no STL files inside.`);
       for (const e of entries) list.push({ name: e.name, data: Promise.resolve(e.data) });
     } catch (e) { showAlert(`${r.name}: ${e.message}`); }
   }
+  busy = '';
+  if (!list.length) { updateStatus(); return; }
+  if (builds[active]?.expo) { showAlert('This tab is an exposure test. Click "+ New build" to start a plate with models.'); return; }
+  if (plates[curPlate].locked) switchPlate(nextFree(curPlate)); // a locked plate takes no new models
   const added = [], repaired = [], scans = [];
   let k = 0;
   pushUndo();
@@ -724,12 +744,15 @@ async function addFiles(files) {
       let cmap = columnMap(pos);
       let hollowIn = !scan && hollowInfo(cmap).hollow;
       if (S.autoFlat && !hollowIn && !scan) { layFlat(pos); recenter(pos); cmap = columnMap(pos); hollowIn = hollowInfo(cmap).hollow; }
-      added.push(addModel(name, pos, { x: 0, y: 0, hollowIn }).then((m) => { m._cmap = cmap; m._cmapPos = m.pos; m.isScan = scan; return m; }));
+      // up to SEAT mm of scan noise under a flat base: the model sits that much deeper, so all of the base touches the plate
+      const bs = hollowIn || scan ? null : archBase(pos);
+      const cut = bs && bs.arch && bs.cutH > 0 && bs.cutH <= SEAT ? bs.cutH : 0;
+      added.push(addModel(name, pos, { x: 0, y: 0, hollowIn, cut }).then((m) => { if (bs) { m._base = bs; m._basePosOf = m.pos; } m._cmap = cmap; m._cmapPos = m.pos; m.isScan = scan; return m; }));
     } catch (e) {
       showAlert(`${f.name}: ${e.message}`);
     }
   }
-  const newModels = await Promise.all(added);
+  await Promise.all(added);
   busy = '';
   if (S.autoArrange) await arrange(0);
   else scheduleValidate();
@@ -738,33 +761,18 @@ async function addFiles(files) {
     updateStatus();
     console.info('Repaired on import:\n' + repaired.join('\n'));
   }
-  await checkBases(newModels.filter((m) => !m.hollowIn && !m.isScan)); // an open-base shell is meant to stand on its rim
   if (scans.length) {
-    note = (note.startsWith('Flat base made') ? note + ' ' : '') + `${scans.length} raw scan(s) made into model(s): teeth up, teeth kept as scanned, flat base about 3 mm under the scan.`;
+    note = `${scans.length} raw scan(s) made into model(s): teeth up, teeth kept as scanned, flat base about 3 mm under the scan.`;
     updateStatus();
   }
-  await offerHoles(newModels.filter((m) => m.hollowIn || S.hollowMode !== 'off'));
+  updateStatus();
+  noticesSoon();
 }
 
 // ---- vent holes ----
 function modelMap(m) { // column map of the model's mesh, kept until the mesh changes
   if (m._cmapPos !== m.pos) { m._cmap = columnMap(m.pos); m._cmapPos = m.pos; }
   return m._cmap;
-}
-// every hollow model gets asked once: imported hollow, or hollowed here
-async function offerHoles(list) {
-  list = list.filter((m) => models.includes(m) && !(m.holes && m.holes.length));
-  if (!list.length) return;
-  const imp = list.filter((m) => m.hollowIn), own = list.filter((m) => !m.hollowIn);
-  const names = (a) => a.slice(0, 3).map((m) => `"${m.name}"`).join(', ') + (a.length > 3 ? ` and ${a.length - 3} more` : '');
-  const lines = [];
-  if (imp.length) lines.push(`${names(imp)} ${imp.length > 1 ? 'were' : 'was'} imported hollow.`);
-  if (own.length) lines.push(`${names(own)} ${own.length > 1 ? 'are' : 'is'} hollowed by ArchNest.`);
-  const n = S.ventN;
-  const msg = lines.join('\n') + `\n\nHollow models need vent holes: resin drains out and the inside does not suck onto the plate. ArchNest can add ${n} small half-round hole${n > 1 ? 's' : ''} (${S.ventD} mm) per model at the very bottom edge, well away from the teeth.\n\nYou can move or add holes later with the Holes tool.`;
-  if (!(await askConfirm(msg, { title: 'Add vent holes?', ok: 'Add holes', cancel: 'No holes' }))) return;
-  pushUndo();
-  addAutoHoles(list);
 }
 function addAutoHoles(list) {
   let added = 0;
@@ -781,64 +789,57 @@ function addAutoHoles(list) {
   updateStatus();
 }
 
-// Base check on import, for arch models only: the whole arch in the bottom layer = nothing to do. A bit of
-// flash or a slightly uneven bottom (up to AUTO_CUT mm) is trimmed right away; only a bigger cut is asked about.
-const AUTO_CUT = 1.5;
-async function checkBases(list) {
-  const todo = [];
-  for (const m of list) {
-    if (!models.includes(m) || m.cut > 0) continue;
-    const f = archBase(m.pos);
-    if (f.arch && f.cutH !== 0) todo.push([m, f]);
-  }
-  const small = todo.filter(([, f]) => f.cutH !== null && f.cutH <= AUTO_CUT);
-  if (small.length) {
-    pushUndo();
-    for (const [m, f] of small) setCut([m], f.cutH);
-    note = `Flat base made on ${small.slice(0, 3).map(([m, f]) => `${m.name} (${f.cutH} mm trimmed)`).join(', ')}${small.length > 3 ? ` and ${small.length - 3} more` : ''}. Ctrl+Z undoes it.`;
-    updateStatus();
-  }
-  for (const [m, f] of todo) {
-    if (m.cut > 0 || !models.includes(m)) continue;
-    const h = f.cutH ?? 1;
-    selected.clear(); selected.add(m); colorize();
-    const ans = await askCut(m, f, h);
-    if (ans === null) continue;
-    pushUndo();
-    if (ans.fill) await fillBase([m], ans.fill); else setCut([m], ans);
-  }
+// ---- notices at the top of the view: models whose base is not flat, hollow models without vent holes ----
+// Nothing is cut or drilled by itself: each notice opens the tool with these models selected.
+function baseInfo(m) { // kept until the mesh changes (text on the model does not count)
+  const pos = m.basePos || m.pos;
+  if (m._basePosOf !== pos) { m._base = archBase(pos); m._basePosOf = pos; }
+  return m._base;
 }
-function askCut(m, f, h) {
-  return new Promise((resolve) => {
-    const tooMuch = h > Math.max(3, m.h * 0.3);
+const notFlat = (m) => {
+  if (m.hollowIn || m.isScan || (m.sup && m.sup.length)) return false; // an open-base shell stands on its rim; supported models hang above the plate
+  const f = baseInfo(m);
+  if (!f.arch || (f.cutH !== null && f.cutH <= SEAT)) return false;
+  return f.cutH === null ? !(m.cut > 0) : m.cut < f.cutH - 0.05;
+};
+const needsHoles = (m) => (m.hollowIn || S.hollowMode !== 'off') && !(m.holes && m.holes.length);
+let noticeTimer = 0;
+function noticesSoon() { clearTimeout(noticeTimer); noticeTimer = setTimeout(renderNotices, 60); }
+function renderNotices() {
+  const box = $('notices');
+  box.innerHTML = '';
+  if (busy) { noticesSoon(); return; }
+  const add = (list, hush, text, btn, tip, go) => {
+    list = list.filter((m) => !m[hush]);
+    if (!list.length) return;
     const d = document.createElement('div');
-    d.className = 'modal show';
-    d.innerHTML = `<div class="dialog" style="max-width:460px"><header><h3>Base is not flat</h3></header>
-      <div class="form" style="display:block;line-height:1.5">
-        <p style="margin:0 0 8px"><b class="nm"></b>: part of the arch is missing from the bottom layer (${Math.round(f.covered * 100)}% is there).</p>
-        ${f.cutH === null ? '' : `<p style="margin:0 0 8px">Cutting the bottom off at <b>${h} mm</b> puts the whole arch on the plate. The model gets ${h} mm shorter.</p>`}
-        <p style="margin:0 0 8px">Too short to cut? <b>Fill gaps</b> keeps the full height and fills the space under the model (up to this height) so it sits flat.</p>
-        ${tooMuch ? '<p class="warn" style="margin:0 0 8px">That is a lot to cut off. Check the model, or cut less and add supports.</p>' : ''}
-        <label style="display:flex;align-items:center;gap:8px">Cut height <input type="number" step="0.1" min="0.1" style="width:80px"> mm</label>
-      </div>
-      <footer><span style="flex:1"></span><button data-a="no">Leave as is</button><button data-a="fill" title="Keep the full height: fill the gaps under the model up to this height so the base is flat">Fill gaps</button><button data-a="ok" class="primary">Cut</button></footer></div>`;
-    d.querySelector('.nm').textContent = m.name;
-    const inp = d.querySelector('input');
-    inp.value = h;
-    const done = (v) => { d.remove(); resolve(v); };
-    const ok = () => { const v = parseFloat(inp.value); done(v > 0 ? Math.min(v, m.h - 0.5) : null); };
-    const fill = () => { const v = parseFloat(inp.value); done(v > 0 ? { fill: v } : null); };
-    d.onclick = (e) => { const a = e.target.dataset?.a; if (a === 'ok') ok(); else if (a === 'fill') fill(); else if (a === 'no') done(null); };
-    inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') done(null); };
-    document.body.appendChild(d);
-    setTimeout(() => d.querySelector('[data-a="ok"]').focus(), 0);
+    d.className = 'notice';
+    d.innerHTML = '<span class="nt"></span><button class="go"></button><button class="nx" title="Hide this for these models">✕</button>';
+    d.querySelector('.nt').textContent = `⚠ ${text}: ${list.length === 1 ? list[0].name : `${list.length} models`}`;
+    d.querySelector('.nt').title = list.map((m) => m.name).join('\n');
+    d.querySelector('.go').textContent = btn; d.querySelector('.go').title = tip;
+    d.querySelector('.go').onclick = () => { selected.clear(); list.forEach((m) => selected.add(m)); colorize(); go(list); };
+    d.querySelector('.nx').onclick = () => { list.forEach((m) => { m[hush] = true; }); renderNotices(); };
+    box.appendChild(d);
+  };
+  const show = (id) => { if ($(id).hidden) openPanel(id); };
+  add(models.filter(notFlat), 'hushBase', 'Base not flat', 'Open Cut', 'Select these models and open the Cut tool', (list) => {
+    show('pCut');
+    const cuts = list.map((m) => (baseInfo(m).cutH <= Math.max(3, m.h * 0.3) ? baseInfo(m).cutH : null)).filter((h) => h !== null); // more than that: it lies the wrong way
+    if (cuts.length) { S.cutH = Math.max(...cuts); $('cutH').value = S.cutH; saveSettings(); }
+    note = cuts.length ? `Cutting ${S.cutH} mm puts the whole base on the plate. Click "Cut selected", or fill the gaps instead.` : 'Turn it the right way first: click "Lay flat" (L) or "Flip" (F). Then cut or fill if it still needs it.';
+    updateStatus();
+  });
+  add(models.filter(needsHoles), 'hushHoles', 'Hollow, needs vent holes', 'Open Holes', 'Select these models and open the Vent holes tool', () => {
+    show('pHoles');
+    note = 'Click "Auto place", or "Click to add" and click the side of the model.'; updateStatus();
   });
 }
 
 // ---------------- arrange ----------------
 let arranging = false;
 async function arrange(timeMs) {
-  if (arranging || !models.length) return;
+  if (arranging || !models.length || !unlocked()) return;
   arranging = true;
   ['btnArrange', 'btnOptimize'].forEach((b) => ($(b).disabled = true));
   note = '';
@@ -889,10 +890,8 @@ async function arrange(timeMs) {
   if (res.unplaced.length && res.placements.length && S.morePlates !== false) {
     const left = res.unplaced.map((id) => byId.get(id)).filter(Boolean);
     const start = curPlate;
-    // next plate that isn't sent yet (a printed plate is never repacked), else a new one
-    let j = curPlate + 1;
-    while (plates[j] && isSent(j)) j++;
-    if (!plates[j]) j = addPlate();
+    // next plate that isn't sent or locked, else a new one
+    const j = nextFree(curPlate);
     moveToPlate(left, j);
     await validate();
     switchPlate(j);
@@ -1032,6 +1031,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     }
     return;
   }
+  if ((holeMode || textMode || supMode) && !unlocked()) return;
   if (holeMode) { holeClick(); return; }
   if (textMode) { textDown(e); return; }
   if (supMode) { supportClick(); return; }
@@ -1050,6 +1050,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   if (e.shiftKey) { selected.has(m) ? selected.delete(m) : selected.add(m); }
   else if (!selected.has(m)) { selected.clear(); selected.add(m); }
   colorize();
+  if (!unlocked()) return;
   const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -hits[0].point.z);
   const p0 = new THREE.Vector3(); ray.ray.intersectPlane(plane, p0);
   drag = { plane, p0, orig: [...selected].map((s) => [s, s.mesh.position.clone()]), moved: false, snap: snapshot() };
@@ -1139,14 +1140,14 @@ async function restoreSnap(snap) {
 }
 let restoring = false;
 async function undo() {
-  if (restoring) return;
+  if (restoring || !unlocked()) return;
   if (!undoStack.length) { note = 'Nothing to undo.'; updateStatus(); return; }
   restoring = true;
   try { redoStack.push(snapshot()); await restoreSnap(undoStack.pop()); note = 'Undone (Ctrl+Y redoes).'; } finally { restoring = false; }
   updateStatus();
 }
 async function redo() {
-  if (restoring) return;
+  if (restoring || !unlocked()) return;
   if (!redoStack.length) { note = 'Nothing to redo.'; updateStatus(); return; }
   restoring = true;
   try { undoStack.push(snapshot()); await restoreSnap(redoStack.pop()); note = 'Redone.'; } finally { restoring = false; }
@@ -1156,7 +1157,7 @@ async function redo() {
 let clip = [];
 function copySel(cutToo) {
   const list = [...selected];
-  if (!list.length) return;
+  if (!list.length || (cutToo && !unlocked())) return;
   clip = list.map((m) => ({ name: m.name, pos: m.pos, x: m.mesh.position.x, y: m.mesh.position.y, a: m.mesh.rotation.z, cut: m.cut || 0, lift: m.lift || 0,
     sup: m.sup ? m.sup.map((q) => ({ ...q })) : null, supScale: m.supScale || 1, holes: m.holes, hollowIn: m.hollowIn }));
   if (cutToo) { pushUndo(); removeModels(list); }
@@ -1164,7 +1165,7 @@ function copySel(cutToo) {
   updateStatus();
 }
 async function paste() {
-  if (!clip.length) return;
+  if (!clip.length || !unlocked()) return;
   if (builds[active]?.expo) { showAlert('This tab is an exposure test. Paste into a build tab.'); return; }
   pushUndo();
   selected.clear();
@@ -1185,13 +1186,13 @@ async function paste() {
 // ---------------- actions ----------------
 async function act(a) {
   const list = [...selected];
-  if (!list.length) return;
+  if (!list.length || !unlocked()) return;
   pushUndo();
   if (a === 'rotL' || a === 'rotR') { for (const m of list) m.mesh.rotation.z += (a === 'rotR' ? 1 : -1) * Math.PI / 12; scheduleValidate(); }
   if (a === 'flip') { for (const m of list) await reshape(m, flip); scheduleValidate(); }
   if (a === 'flat') { for (const m of list) await reshape(m, layFlat); scheduleValidate(); }
   if (a === 'del') removeModels(list);
-  if (a === 'plate') { let j = curPlate + 1; while (plates[j] && isSent(j)) j++; if (!plates[j]) j = addPlate(); clearHistory(); moveToPlate(list, j); note = `Moved ${list.length} model(s) to plate ${j + 1}. Arrange there to place them.`; updateStatus(); return; }
+  if (a === 'plate') { const j = nextFree(curPlate); clearHistory(); moveToPlate(list, j); note = `Moved ${list.length} model(s) to plate ${j + 1}. Arrange there to place them.`; updateStatus(); return; }
   if (a === 'dup') { const n = await duplicate(list); selected.clear(); n.forEach((m) => selected.add(m)); colorize(); scheduleValidate(); }
 }
 $('toolbar').addEventListener('click', (e) => { const a = e.target.dataset.act; if (a) act(a); });
@@ -1370,19 +1371,19 @@ for (const key of ['autoFlat', 'autoArrange']) {
 }
 $('btnAdd').onclick = () => $('fileInput').click();
 $('fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
-$('btnClear').onclick = async () => { if (models.length && (await askConfirm('Every model on this plate is removed. Ctrl+Z brings them back.', { title: 'Remove all models?', ok: 'Remove all', danger: true }))) { pushUndo(); removeModels([...models]); } };
-$('btnArrange').onclick = () => { if (!arranging && models.length) pushUndo(); arrange(0); };
+$('btnClear').onclick = async () => { if (models.length && unlocked() && (await askConfirm('Every model on this plate is removed. Ctrl+Z brings them back.', { title: 'Remove all models?', ok: 'Remove all', danger: true }))) { pushUndo(); removeModels([...models]); } };
+$('btnArrange').onclick = () => { if (!unlocked()) return; if (!arranging && models.length) pushUndo(); arrange(0); };
 $('btnOptimize').onclick = () => squeezeAll(15000);
 // Squeeze more works on the whole build: the models of every plate (except plates already sent to a
 // printer) are packed again from the first plate on, so they end up on as few plates as possible.
 async function squeezeAll(timeMs) {
   if (arranging) return;
-  const free = plates.map((_, i) => i).filter((i) => !isSent(i));
-  if (!free.length) { note = 'All plates are already sent to a printer: nothing to squeeze.'; updateStatus(); return; }
+  const free = plates.map((_, i) => i).filter((i) => !isFixed(i));
+  if (!free.length) { note = 'All plates are locked or already sent to a printer: nothing to squeeze.'; updateStatus(); return; }
   if (free.length === 1 && plates.length === 1) { if (models.length) { pushUndo(); arrange(timeMs); } return; }
   if (!free.some((i) => plateModels(i).length)) return;
   if (curPlate !== free[0]) switchPlate(free[0]);
-  const before = plates.filter((_, i) => !isSent(i)).length;
+  const before = plates.filter((_, i) => !isFixed(i)).length;
   // gather the models of the other unsent plates onto this one
   for (const i of free) {
     if (i === curPlate) continue;
@@ -1391,16 +1392,16 @@ async function squeezeAll(timeMs) {
   }
   // drop the plates that are empty now (sent plates stay)
   for (let i = plates.length - 1; i >= 0; i--) {
-    if (i !== curPlate && !isSent(i) && !plates[i].models.length) { plates.splice(i, 1); if (i < curPlate) curPlate--; }
+    if (i !== curPlate && !isFixed(i) && !plates[i].models.length) { plates.splice(i, 1); if (i < curPlate) curPlate--; }
   }
   clearHistory(); // undo can't follow models between plates
   selected.clear();
   buildPlate(); colorize();
   await arrange(timeMs);
-  for (let i = plates.length - 1; i > 0; i--) if (i !== curPlate && !isSent(i) && !plateModels(i).length) { plates.splice(i, 1); if (i < curPlate) curPlate--; }
+  for (let i = plates.length - 1; i > 0; i--) if (i !== curPlate && !isFixed(i) && !plateModels(i).length) { plates.splice(i, 1); if (i < curPlate) curPlate--; }
   buildPlate(); renderTabs(); saveBuildSoon();
-  const after = plates.filter((_, i) => !isSent(i)).length;
-  note = `Squeezed ${plates.reduce((s, _, i) => s + (isSent(i) ? 0 : plateModels(i).length), 0)} models onto ${after} plate${after > 1 ? 's' : ''}` + (after < before ? ` (was ${before}).` : '.') + (plates.some((_, i) => isSent(i)) ? ' Plates already sent were left as they are.' : '');
+  const after = plates.filter((_, i) => !isFixed(i)).length;
+  note = `Squeezed ${plates.reduce((s, _, i) => s + (isFixed(i) ? 0 : plateModels(i).length), 0)} models onto ${after} plate${after > 1 ? 's' : ''}` + (after < before ? ` (was ${before}).` : '.') + (plates.some((_, i) => isFixed(i)) ? ' Locked and already sent plates were left as they are.' : '');
   updateStatus();
 }
 $('btnDead').onclick = toggleDead;
@@ -1420,9 +1421,9 @@ function setCut(list, h) {
   scheduleValidate();
   invalidate();
 }
-$('btnCutSel').onclick = () => { if (selected.size) pushUndo(); setCut([...selected], S.cutH); };
-$('btnCutAll').onclick = () => { pushUndo(); setCut(models.filter((m) => !m.off), S.cutH); };
-$('btnCutReset').onclick = () => { pushUndo(); setCut(selected.size ? [...selected] : [...models], 0); };
+$('btnCutSel').onclick = () => { if (!unlocked()) return; if (selected.size) pushUndo(); setCut([...selected], S.cutH); };
+$('btnCutAll').onclick = () => { if (!unlocked()) return; pushUndo(); setCut(models.filter((m) => !m.off), S.cutH); };
+$('btnCutReset').onclick = () => { if (!unlocked()) return; pushUndo(); setCut(selected.size ? [...selected] : [...models], 0); };
 // ---- fill gaps under the base (for models too short to cut) ----
 // Adds a solid under the model that fills every gap between the plate and the model's underside up to
 // `limit` mm, so the base rests flat without losing height. The fill becomes part of the model (Undo removes it).
@@ -1462,8 +1463,8 @@ async function fillBase(list, limit) {
   scheduleValidate();
   invalidate();
 }
-$('btnFillSel').onclick = () => { if (!selected.size) { showAlert('Select the models to fill first, or use "Fill all".'); return; } pushUndo(); fillBase([...selected], S.fillH); };
-$('btnFillAll').onclick = () => { pushUndo(); fillBase(models.filter((m) => !m.off), S.fillH); };
+$('btnFillSel').onclick = () => { if (!unlocked()) return; if (!selected.size) { showAlert('Select the models to fill first, or use "Fill all".'); return; } pushUndo(); fillBase([...selected], S.fillH); };
+$('btnFillAll').onclick = () => { if (!unlocked()) return; pushUndo(); fillBase(models.filter((m) => !m.off), S.fillH); };
 // ---- supports ----
 const rebuildAllSupports = () => {
   SUPU.plateTop.value = S.raftType !== 'none' ? S.raftT + 0.02 : 0.35; for (const m of models) if (m.sup && m.sup.length) rebuildSupports(m); scheduleValidate(); };
@@ -1483,7 +1484,7 @@ $('raftType').onchange = () => { S.raftType = $('raftType').value; saveSettings(
 // to the surface-based one if the GPU path fails.
 let generating = false;
 async function autoSupports() {
-  if (generating) return;
+  if (generating || !unlocked()) return;
   const list = selected.size ? [...selected] : models.filter((m) => !m.off);
   if (!list.length) return;
   pushUndo();
@@ -1522,6 +1523,7 @@ bindNum('treeDist', 'treeDist', rebuildAllSupports);
 bindNum('tiltDeg', 'tiltDeg');
 // tilt front teeth up (rotation about X); the mesh changes, so cut and supports are reset
 $('btnTilt').onclick = async () => {
+  if (!unlocked()) return;
   const list = selected.size ? [...selected] : models.filter((m) => !m.off);
   if (!list.length) return;
   if (list.some((m) => m.sup?.length || m.cut > 0) && !(await askConfirm('Tilting removes the cut and supports of these models.', { title: 'Tilt models?', ok: 'Tilt' }))) return;
@@ -1550,6 +1552,7 @@ $('supPreset').onchange = () => {
   $('status').textContent = `Preset "${$('supPreset').selectedOptions[0].text}" loaded. ${S.tiltDeg ? `Tilt the models (${S.tiltDeg}°) first if they are flat, then ` : ''}click Generate supports.`;
 };
 function clearSupports() {
+  if (!unlocked()) return;
   const list = selected.size ? [...selected] : [...models];
   pushUndo();
   for (const m of list) { m.sup = null; rebuildSupports(m); }
@@ -1731,7 +1734,7 @@ function selectLabel(s) {
   s.m.mesh.add(labelBox);
 }
 function editLabel(fn) {
-  if (!selLabel) return false;
+  if (!selLabel || !unlocked()) return false;
   const { m, i } = selLabel, L = m.labels[i];
   pushUndo();
   m.labels = m.labels.map((x) => ({ ...x }));
@@ -1741,7 +1744,7 @@ function editLabel(fn) {
   return true;
 }
 function deleteLabel() {
-  if (!selLabel) return;
+  if (!selLabel || !unlocked()) return;
   const { m, i } = selLabel;
   pushUndo();
   m.labels = m.labels.filter((_, k) => k !== i);
@@ -1817,12 +1820,11 @@ $('hollowMode').value = S.hollowMode;
 const setHollow = (v) => { S.hollowMode = v; $('hollowMode').value = v; if (builds[active]) builds[active].hollow = v; saveBuildSoon(); invalidate(); updateToolBadges(); };
 $('hollowMode').onchange = () => setHollow($('hollowMode').value);
 let showLayerAfterSlice = false;
-$('btnHollowApply').onclick = async () => {
+$('btnHollowApply').onclick = () => {
   if (S.hollowMode === 'off') setHollow('open');
   updateToolBadges();
   showLayerAfterSlice = true; // after the next slice, open the layer view halfway up to show the hollow inside
   $('status').textContent = `Hollow applied (${S.hollowMode === 'open' ? 'open base' : 'drain holes'}, ${S.hollowWall} mm walls). Click Slice to make the print file: the layer slider then shows the walls.`;
-  await offerHoles(exportable());
 };
 // ---- vent holes panel ----
 bindNum('ventD', 'ventD');
@@ -1841,12 +1843,14 @@ function setHoleMode(on) {
 }
 $('btnHoleClick').onclick = () => setHoleMode(!holeMode);
 $('btnHoleAuto').onclick = () => {
+  if (!unlocked()) return;
   const list = selected.size ? [...selected] : exportable();
   if (!list.length) { showAlert('No models on the plate.'); return; }
   pushUndo();
   addAutoHoles(list);
 };
 $('btnHoleClear').onclick = async () => {
+  if (!unlocked()) return;
   const list = (selected.size ? [...selected] : models).filter((m) => m.holes && m.holes.length);
   if (!list.length) return;
   const n = list.reduce((s, m) => s + m.holes.length, 0);
@@ -1899,6 +1903,7 @@ function holeClick() {
 }
 // small dots on the tool buttons when something is applied
 function updateToolBadges() {
+  noticesSoon();
   const tb = (id, on) => document.querySelector(`.tool[data-panel=${id}]`).classList.toggle('has', !!on);
   tb('pCut', models.some((m) => m.cut > 0));
   tb('pSup', models.some((m) => m.sup && m.sup.length));
@@ -2433,7 +2438,7 @@ function buildRecord(b) {
   if (b.expo) rec.expo = b.expo;
   rec.hollow = (on ? S.hollowMode : b.hollow) || 'off';
   const pl = on ? plates : b.plates || [{ models: b.models || [] }];
-  rec.plates = pl.map((p) => ({ sent: p.sent || null }));
+  rec.plates = pl.map((p) => ({ sent: p.sent || null, locked: !!p.locked }));
   rec.plate = on ? curPlate : b.plate || 0;
   const plateOf = new Map();
   pl.forEach((p, i) => (on && i === curPlate ? models : p.models || []).forEach((m) => plateOf.set(m, i)));
@@ -2453,19 +2458,25 @@ async function startFresh() {
   localStorage.removeItem('ta.activeBuild');
   return restoreBuilds();
 }
+// a build tab (without its models yet) and a model, from their saved records
+function buildFrom(r) {
+  const b = { id: r.id, name: r.name, hollow: r.hollow || 'off', models: [], expo: r.expo, print: { resinIdx: resinIndexFor(r.resinName, r.printer) } };
+  for (const k of PRINTER_KEYS) b[k] = r[k];
+  b.plates = (r.plates && r.plates.length ? r.plates : [{}]).map((p) => ({ models: [], print: null, sent: p.sent || null, locked: !!p.locked }));
+  b.plate = Math.min(r.plate || 0, b.plates.length - 1);
+  return b;
+}
+const modelFrom = (mr, pos, uid) => createModel(mr.name, pos, { x: mr.x, y: mr.y, angle: mr.angle, cut: mr.cut, lift: mr.lift, sup: mr.sup, supScale: mr.supScale, holes: mr.holes, hollowIn: mr.hollowIn }, uid);
 async function restoreBuilds() {
   const order = JSON.parse(localStorage.getItem('ta.buildOrder') || '[]');
   const recs = (await store.getBuilds().catch(() => [])).filter((r) => r && r.id);
   recs.sort((a, b) => (order.indexOf(a.id) + 1 || 1e9) - (order.indexOf(b.id) + 1 || 1e9));
   for (const r of recs) {
-    const b = { id: r.id, name: r.name, hollow: r.hollow || 'off', models: [], expo: r.expo, print: { resinIdx: resinIndexFor(r.resinName, r.printer) } };
-    for (const k of PRINTER_KEYS) b[k] = r[k];
-    b.plates = (r.plates && r.plates.length ? r.plates : [{}]).map((p) => ({ models: [], print: null, sent: p.sent || null }));
-    b.plate = Math.min(r.plate || 0, b.plates.length - 1);
+    const b = buildFrom(r);
     for (const mr of r.models || []) {
       const g = await store.getGeom(mr.uid).catch(() => null);
       if (!g) continue;
-      (b.plates[mr.plate || 0] || b.plates[0]).models.push(createModel(mr.name, g.pos, { x: mr.x, y: mr.y, angle: mr.angle, cut: mr.cut, lift: mr.lift, sup: mr.sup, supScale: mr.supScale, holes: mr.holes, hollowIn: mr.hollowIn }, mr.uid));
+      (b.plates[mr.plate || 0] || b.plates[0]).models.push(modelFrom(mr, g.pos, mr.uid));
     }
     b.models = b.plates.flatMap((p) => p.models);
     builds.push(b);
@@ -2479,6 +2490,71 @@ async function restoreBuilds() {
   applyBuild(want >= 0 ? want : 0);
   saveOrder();
 }
+// ---- backup: every build in one .zip, the models as STL files under their own names ----
+const BACKUP_INFO = 'archnest-backup.json';
+async function saveBackup() {
+  if (busy) return;
+  stashActive();
+  const files = [], recs = [], taken = new Set();
+  const safe = (t) => t.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim().replace(/\.+$/, '') || '_';
+  const free = (path, ext) => { let p = path + ext; for (let k = 2; taken.has(p.toLowerCase()); k++) p = `${path} (${k})${ext}`; taken.add(p.toLowerCase()); return p; };
+  for (const b of builds) {
+    if (!b.models.length) continue;
+    const rec = buildRecord(b), byUid = new Map(b.models.map((m) => [m.uid, m])), dir = free(safe(b.name), '');
+    for (const mr of rec.models) {
+      const m = byUid.get(mr.uid);
+      mr.file = free(`${dir}/${rec.plates.length > 1 ? `Plate ${mr.plate + 1}/` : ''}${safe(m.name)}`, '.stl');
+      files.push({ name: mr.file, data: () => buildBinarySTL([{ pos: m.pos, matrix: new THREE.Matrix4() }], 'ArchNest') });
+    }
+    recs.push(rec);
+  }
+  if (!files.length) { showAlert('No models to back up.'); return; }
+  files.unshift({ name: BACKUP_INFO, data: new TextEncoder().encode(JSON.stringify({ archnest: __APP_VERSION__, builds: recs }, null, 1)) }); // eslint-disable-line no-undef
+  try {
+    let k = 0;
+    const blob = await writeZip(files, () => { busy = `Backup: file ${++k} of ${files.length}…`; updateStatus(); });
+    const d = new Date(), p2 = (x) => String(x).padStart(2, '0'), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `ArchNest backup ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    note = `Backup made: ${files.length - 1} STL files from ${recs.length} build${recs.length > 1 ? 's' : ''}.`;
+  } catch (e) { showAlert(`The backup could not be made: ${e.message}`); }
+  finally { busy = ''; updateStatus(); }
+}
+// open a backup: its builds come back as new tabs, with every model where it was
+async function openBackup(entries) {
+  const info = JSON.parse(new TextDecoder().decode(entries.find((e) => e.path === BACKUP_INFO).data));
+  const byPath = new Map(entries.map((e) => [e.path, e.data]));
+  stashActive(); saveBuild(builds[active]);
+  const used = new Set(builds.flatMap((b) => b.models.map((m) => m.uid))), empty = !builds[active].models.length && !builds[active].expo ? builds[active] : null;
+  let n = 0, missing = 0, first = -1;
+  for (const r of info.builds || []) {
+    const b = buildFrom({ ...r, id: crypto.randomUUID() });
+    for (const mr of r.models || []) {
+      const data = byPath.get(mr.file);
+      if (!data) { missing++; continue; }
+      busy = `Opening backup: ${mr.name}`; updateStatus();
+      await new Promise((ok) => setTimeout(ok, 0));
+      const m = modelFrom(mr, parseSTL(data), used.has(mr.uid) ? undefined : mr.uid);
+      used.add(m.uid); store.putGeom(m.uid, m.name, m.pos);
+      (b.plates[mr.plate || 0] || b.plates[0]).models.push(m); n++;
+    }
+    b.models = b.plates.flatMap((p) => p.models);
+    builds.push(b); saveBuild(b);
+    if (first < 0) first = builds.length - 1;
+  }
+  busy = '';
+  if (first < 0) { showAlert('This backup is empty.'); return; }
+  applyBuild(first);
+  if (empty) await closeBuild(builds.indexOf(empty)); // the empty tab it was opened in
+  saveOrder();
+  note = `Backup opened: ${n} model${n === 1 ? '' : 's'}.${missing ? ` ${missing} STL file(s) are missing from the zip.` : ''}`;
+  updateStatus();
+}
+$('btnBackup').onclick = saveBackup;
+$('btnBackupOpen').onclick = () => $('backupFile').click();
+$('backupFile').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
 $('btnNewTab').onclick = newBuild;
 
 initPrint({
@@ -2518,4 +2594,4 @@ initPrint({
 startFresh();
 
 // test hook
-window.__ta = { squeezeAll, get plates() { return plates; }, get curPlate() { return curPlate; }, markSent, switchPlate, models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize, frame: () => { stepCamAnim(); controls.update(); } };
+window.__ta = { saveBackup, toggleLock, baseInfo, squeezeAll, get plates() { return plates; }, get curPlate() { return curPlate; }, markSent, switchPlate, models, addFiles, addAutoHoles, setHoleMode, getHoles: () => models.map((m) => m.holes), arrange, get dead() { return dead; }, S, getLast, builds, switchBuild, newBuild, renderer, camera, controls, selected, colorize, frame: () => { stepCamAnim(); controls.update(); } };
