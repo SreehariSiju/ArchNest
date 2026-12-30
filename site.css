@@ -1,0 +1,76 @@
+/* ArchNest page CSS: only what sits inside a visual, plus one panel height per card group */
+.nav__logo img { display: block; border-radius: 6px; }
+.lede { display: grid; gap: var(--s-4); justify-items: start; align-content: start; }
+.lede p { margin: 0; max-width: 62ch; }
+
+/* hero: the app window cut by the frame, one small card with the slice result */
+.hero__art { background: radial-gradient(70% 60% at 18% 12%, color-mix(in oklab, var(--ground-surface) 80%, white), transparent 70%), var(--ground-bg); }
+.shot { height: 100%; overflow: hidden; border-radius: 12px; background: #1b1d22; box-shadow: 0 0 0 1px rgb(10 16 34 / .3), 0 24px 48px -24px rgb(10 16 34 / .5); }
+.shot img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
+.hero__art > .ly-piece--note { left: var(--s-6); bottom: var(--s-6); width: 280px; z-index: 2; }
+.note { padding: 16px 18px 10px; border-radius: 12px; background: #fff; color: #131a2b; font-size: 14px; line-height: 20px; box-shadow: 0 0 0 1px rgb(10 16 34 / .1), 0 16px 32px -16px rgb(10 16 34 / .5); }
+.note__head, .note__line { display: flex; justify-content: space-between; gap: 12px; }
+.note__head { padding-bottom: 10px; }
+.note__head span { color: #17673f; }
+.note__line { padding: 8px 0; border-top: 1px solid rgb(10 16 34 / .1); }
+.note__line span { color: #4a5263; }
+.note b { font-weight: 500; }
+.hero__proof { font-size: var(--t-small); color: var(--ink); }
+
+/* the whole app window */
+.appshot { position: relative; margin-top: var(--s-7); overflow: hidden; border-radius: 12px; background: #1b1d22; box-shadow: 0 0 0 1px rgb(10 16 34 / .2), 0 24px 48px -32px rgb(10 16 34 / .5); }
+.appshot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
+
+#features .panel { --p-h: 336px; }
+
+/* before and after, one above the other */
+.pair, .prints { padding: 0; }
+.frame > .pair__in { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 2px; }
+.pair img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+
+/* the print history, with the running job over it */
+.frame > .prints__in { position: absolute; inset: 0; overflow: hidden; background: #26262c; }
+.prints img { position: absolute; display: block; }
+.prints__list { left: 0; top: 0; width: 1010px; max-width: none; height: auto; }
+.prints__job { right: 24px; bottom: 24px; width: 298px; height: auto; border-radius: 10px; box-shadow: 0 0 0 1px rgb(255 255 255 / .14), 0 24px 48px -12px rgb(0 0 0 / .7); }
+
+.os { align-content: start; }
+.os .panel { --p-h: 150px; background: var(--ground-bg); }
+.os__mark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: auto; height: 76px; }
+.os .rows { margin: var(--s-5) 0; padding: 0; list-style: none; }
+.os .rows p { grid-column: 1; margin: 0; }
+.os .rows .link { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+
+@media (max-width: 639px) {
+  #features .panel { --p-h: 180px; }
+  .prints__list { width: 760px; }
+  .prints__job { right: 16px; bottom: 16px; width: 240px; }
+}
+
+#features .section-head > .link { justify-self: start; width: fit-content; }
+.legal-row { display: inline-flex; flex-wrap: wrap; gap: 0 var(--s-5); align-items: center; }
+@media (max-width: 639px) {
+  .legal-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 0 12px; }
+  .legal-row > span { grid-column: 1 / -1; }
+}
+@media (max-width: 479px) {
+  .nav:not(.is-open) .nav__actions .btn { padding-inline: 12px; font-size: 14px; }
+  .nav:not(.is-open) .nav__actions .btn :is(.m-arrow, svg) { display: none; }
+  .nav:not(.is-open) .nav__actions .btn::after { display: none; }
+}
+@media (max-width: 359px) {
+  .nav:not(.is-open) .nav__actions .btn { padding-inline: 8px; font-size: 13px; }
+  .closing__cta .btn--xl.btn--wide { padding-inline: 16px; min-width: 0; }
+  .nav__bar { gap: 6px; }
+  .nav__logo { font-size: 18px; gap: 6px; }
+  .nav__logo img { width: 24px; height: 24px; }
+  .footer .grid > * { min-width: 0; overflow-wrap: anywhere; }
+}
+@media (max-width: 1023px) {
+  #questions .faq { margin-top: var(--s-5); }
+  .os .rows > li { grid-template-columns: minmax(0, 1fr); }
+  .os .rows .link { grid-column: 1; grid-row: auto; justify-self: start; }
+}
+@media (max-width: 639px) { .os .panel { --p-h: 190px; } }
+@media (min-width: 1024px) and (max-width: 1279px) { #features .panel { --p-h: 230px; } }
+@media (max-width: 359px) { .nav:not(.is-open) .nav__actions { display: none; } .nav__toggle { margin-left: auto; } }
